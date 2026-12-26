@@ -1,64 +1,203 @@
-# Screen Forge 0.1.0 — Windows-first LCD studio
+# Screen Forge
 
-Standalone local development build. No Color Forge installation is required.
-No Git or GitHub setup is included.
+**Windows-first LCD studio · v0.2.5**
 
-## Windows: first run
+Design your own PC hardware display, visualize desktop audio, monitor your system in real time, and automatically restore your favorite theme on Windows sign-in.
 
-1. Extract this ZIP into a new folder, e.g. `C:\Users\dfuse43\Projects\Screen-Forge`.
-2. Run **Setup.cmd** (Python 3.12/3.13 recommended, with tkinter).
-3. Run **Start.cmd**. Pick Wave, Spectrum or Pulse and click **Enable playback audio** while Spotify or another app plays.
-4. Try the dashboard, clock, color controls, media picker, theme save/open and PNG export. The display preview is independent of hardware.
+Screen Forge is a standalone, locally running application. It does not require Color Forge, the official Thermalright TRCC application, a cloud account, or an internet connection during normal use.
 
-## Physical Thermalright LCD test
+## Screenshots
 
-Target device: Winbond USBDISPLAY USB **0416:5302** (HID Type 2). Its real panel
-resolution is obtained by a device handshake; 320×240 is only the initial preview size.
+Screen Forge in action:
 
-1. Run **Setup-LCD.cmd** once. This installs a separate upstream TRCC helper
-   (GPL-3.0-or-later, 9.12+), not the official Windows TRCC application.
-2. Quit official Thermalright TRCC, including its system tray icon.
-3. Open Screen Forge. Keep the device key 0416:5302 unless you have multiple identical panels.
-4. Start at 5 FPS, then click **Connect LCD**. The app launches the helper on
-   loopback port 8474 and performs the handshake. It does not replace any USB driver.
-5. Try audio visuals. Click **Stop** to restore the helper's last saved
-   theme and release the LCD. Official TRCC can then be reopened.
+![Screen Forge screenshot 1](Screenshot%202026-12-26%20123022.png)
 
-If a connection fails, send the status message and `lcd-helper.log`. Do not
-install a replacement USB driver without first confirming which interface is needed.
-The helper is deliberately separate from Screen Forge; Screen Forge supplies its
-own renderer, themes and UI, calling the documented upstream API for hardware
-transport. This is not yet a fully standalone USB driver. Live panel throughput
-and orientation are unverified on actual Windows hardware. Theme restoration
-uses the helper's saved state, not necessarily the theme from official TRCC.
-No firmware or boot animation flashing is performed.
+![Screen Forge screenshot 2](Screenshot%202026-12-26%20123054.png)
 
-## Features / limitations
+![Screen Forge screenshot 3](Screenshot%202026-12-26%20123134.png)
 
-- Wave, spectrum, circular pulse from actual desktop playback (WASAPI on Windows,
-  PulseAudio/PipeWire monitor on Linux). No microphone, audio recordings or cloud access.
-- CPU utilization and memory from psutil. On Windows, optional running
-  LibreHardwareMonitor WMI provider supplies compatible temperature and GPU sensors;
-  unavailable data show an em dash, never fake metrics.
-- Images, animated GIFs and silent videos. Video uses imageio/FFmpeg; local playback
-  only, no audio is emitted.
-- Live original theme controls: text, colors, brightness (software dimming),
-  sensitivity, font size, rotation, overlays, fit, frame rate (5/10/15 FPS).
-- JSON theme files reference local media paths. PNG export captures the current frame.
-- This is an experimental development build, not a packaged EXE.
-- Native Windows GUI and physical USB are not yet verified. The source is compatible
-  with Python on CachyOS, but Linux setup and LCD access are later testing tasks.
+## Features
 
-## Sources of protocol compatibility
+### LCD Studio and custom themes
 
-[TRCC Linux](https://github.com/Lexonight1/thermalright-trcc-linux) is a separately
-installed upstream dependency, not bundled source. Its documented REST API and
-device registry are used for the USB interface. Recent helper versions fix
-persistent upload accumulation (issue #306); the app rejects helper versions
-below 9.12 before attempting frame output.
+- Live, editable LCD preview with support for the connected panel's native resolution.
+- Nine built-in themes and a visual theme gallery, plus personal saved themes.
+- Layer-based editor with drag-to-position, stacking order, visibility, opacity, sizes and positions.
+- Custom images, animated GIFs and silent video backgrounds, including replaceable factory wallpapers.
+- Searchable installed font picker, local TTF/OTF files, and per-layer font overrides.
+- Editable colors, display text, brightness, playback sensitivity, text scale, rotation, fit and 5/10/15 FPS options.
+- JSON theme save/open and PNG export.
+- Dark Windows title bar and unobtrusive editing outlines that are never transmitted to the physical LCD.
 
-## Tests
+### Live hardware monitoring
 
-From the project directory:
+- CPU and GPU temperatures, CPU/GPU utilization, and RAM usage.
+- Circular performance gauges, compact metric overlays and hardware dashboards.
+- Automatic CPU temperature selection, prioritizing package/die sensors such as AMD Tctl/Tdie; optional manual sensor selection.
+- Native Windows LibreHardwareMonitor sensor worker, with available LCD-helper readings as a fallback.
+- Rolling CPU/GPU temperature history, sampled once per second (up to 60 samples).
+- Missing or invalid measurements are displayed as unavailable, not fabricated. Gallery thumbnails are explicitly labeled as sample readings.
 
-    .venv\Scripts\python.exe -m unittest discover -s tests -v
+### Audio-reactive visuals
+
+- Wave, mirrored spectrum, pulse, RGB strips and audio-reactive custom layers.
+- Windows WASAPI playback-loopback capture through PyAudioWPatch.
+- Local audio processing; no microphone capture, audio recordings or cloud upload.
+- Linux playback-monitor support via PulseAudio/PipeWire compatibility remains a development/testing track.
+
+### Windows startup and tray
+
+- Opt-in startup at Windows sign-in, running in the notification area.
+- Automatically reconnects to the selected LCD when enabled, with bounded retries.
+- Restores the last theme, media paths, fonts, colors, rotation, audio preference and CPU sensor selection.
+- Minimize or close the editor to the tray without stopping the LCD.
+- Click the tray icon to reopen the editor; right-click and select **Exit Screen Forge** to stop it.
+- Single-instance protection and an editor fallback if the tray icon is unavailable.
+
+## Factory themes
+
+| Theme | Description |
+| --- | --- |
+| Performance Rings | Circular CPU, GPU and memory gauges with live readings. |
+| Neon Spectrum | Mirrored purple-to-cyan playback waveform and rounded amplitude bars. |
+| Cyberpunk | Live CPU/GPU temperature history with cyan and violet line graphs. |
+| Cyberpunk Supercar | Bundled neon supercar artwork with live CPU, GPU and RAM overlays. |
+| Color Forge Cards | Animated fan, AIO and GPU cards with local RGB-style accents. |
+| Custom Wallpaper | Your own image, GIF or video with hardware overlays. |
+| Minimal Clock | Large digital clock, date and hardware readouts. |
+| Ice Dashboard | Cool cyan hardware telemetry cards. |
+| Crimson Pulse | Red and amber audio-reactive waveform with live readings. |
+
+### Cyberpunk Supercar
+
+![Cyberpunk Supercar wallpaper](screen_forge/assets/cyberpunk-supercar.png)
+
+The original ultrawide car artwork is bundled locally. Choose **Theme gallery → Cyberpunk Supercar**, then customize the overlays or replace the wallpaper with your own media.
+
+> Color Forge Cards currently render local animations. Live RGB device synchronization and shared mobile presets are planned, not implemented by Screen Forge v0.2.5.
+
+## Windows installation
+
+### Requirements
+
+- Windows 11 (primary development and hardware test platform).
+- Python **3.12 or 3.13** recommended, including Tcl/Tk.
+- A supported Thermalright panel for physical output (optional; the editor works without one).
+- Administrator privileges for compatible low-level hardware sensors and optional elevated startup registration.
+
+Clone the repository:
+
+```powershell
+git clone https://github.com/dfuse06/Screen-Forge-.git Screen-Forge
+cd Screen-Forge
+.\Setup.cmd
+```
+
+Launch the application:
+
+```powershell
+.\Start.cmd
+```
+
+To use the audio visualizer, play music or other desktop audio and click **Enable playback audio**.
+
+### Hardware sensors
+
+Run **Setup-Sensors.cmd** to install the optional native sensor components. Follow its instructions, then launch Screen Forge from an administrator PowerShell window so that the hardware monitor can access supported sensors.
+
+Under **Theme settings → CPU temperature source**, use **Auto (Tctl/Tdie preferred)** or choose a valid alternative sensor. If readings remain unavailable, check `sensor-worker.log`.
+
+### Physical LCD
+
+The development target is a Thermalright / Winbond USBDISPLAY **0416:5302** (HID Type 2), tested with a 1280×480 panel. The helper negotiates the real panel resolution rather than assuming a fixed size.
+
+1. Run **Setup-LCD.cmd** once to install the separate upstream LCD helper.
+2. Quit the official Thermalright TRCC application, including its tray icon, if installed. Do not run two LCD controllers against the same display.
+3. Launch Screen Forge and select the correct device key under **Physical display**.
+4. Start at 5 FPS, select **Connect LCD**, and confirm the connection.
+5. Choose the appropriate orientation (0°, 90°, 180° or 270°) and adjust the frame rate as needed.
+
+The helper listens locally at `127.0.0.1:8474`. **Stop** releases the LCD and asks the helper to restore its last saved state. That state may differ from the official TRCC theme.
+
+No replacement USB driver or firmware flashing is performed by the renderer. The official TRCC Windows application is not required; the separately installed helper in `.trcc-venv` is required for physical LCD output.
+
+### Start with Windows and connect automatically
+
+1. Open Screen Forge, connect the LCD and choose your preferred theme.
+2. Enable **Connect LCD on startup** under **Physical display** and approve the one-time confirmation.
+3. Save your theme and fully exit Screen Forge (tray menu → **Exit Screen Forge** if the tray is active).
+4. Run the following from **Administrator PowerShell** using your normal Windows account:
+
+```powershell
+.\Enable-Startup.cmd
+```
+
+This installs the optional tray dependency and registers a per-user Task Scheduler logon task with the highest available privileges. Screen Forge launches with `--tray` approximately 15 seconds after sign-in.
+
+Test without rebooting, while Screen Forge is fully exited:
+
+```powershell
+Start-ScheduledTask -TaskName "Screen Forge"
+```
+
+To remove automatic Windows startup:
+
+```powershell
+.\Disable-Startup.cmd
+```
+
+The last session is kept at `%LOCALAPPDATA%\ScreenForge\session.json`. Personal themes and media remain local; theme JSON references media and font paths. Keep the project and its dependencies in a trusted folder, and re-register the task if the project is moved.
+
+## Compatibility and development status
+
+- Native Windows GUI, custom fonts, live CPU/GPU readings and physical LCD output have been demonstrated on the development PC with Ryzen 9 9900X, Radeon RX 9070 XT and a 1280×480 Thermalright display.
+- The Windows tray dependency and startup task have been installed on the development PC; full post-reboot validation remains in progress.
+- Additional LCD models, Linux hardware access and broader compatibility require more testing.
+- Screen Forge is an experimental Python development build, not a packaged installer or a replacement USB driver.
+
+## Troubleshooting
+
+| Issue | Check |
+| --- | --- |
+| LCD connection fails | Close other LCD software, confirm the device key, verify the helper install and inspect `lcd-helper.log`. |
+| CPU temperature unavailable | Launch elevated, run sensor setup if needed and check the automatic/manual CPU source. |
+| Audio visualizer is flat | Enable playback audio and verify the active Windows playback device. |
+| Editor seems missing | Check the notification-area hidden icons menu. Click the Screen Forge icon to restore the editor. |
+| Startup task fails to register | Run `Enable-Startup.cmd` as administrator. |
+| Theme image or font is missing | Restore the original local file path or select a replacement. |
+
+## Testing
+
+From the repository root:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+Tests cover rendering, media, gauge and sensor mapping, CPU source selection, layer composition, factory themes, fonts, temperature history, session restoration, bounded connection retries and tray-control logic. Physical device behavior and Windows notification-area integration also require testing on real hardware.
+
+## Roadmap
+
+- Color Forge integration: shared lighting/LCD profiles and actual RGB synchronization.
+- One-touch profile switching from Color Forge Mobile and remote controllers.
+- Expanded LCD hardware support, including investigation of Lian Li LCD fans.
+- Additional factory themes, device discovery and broader Linux support.
+
+## Upstream dependencies and credits
+
+Screen Forge provides its own renderer, theme editor and interface. Physical LCD transport is handled by [TRCC Linux](https://github.com/Lexonight1/thermalright-trcc-linux), a separately installed upstream project licensed GPL-3.0-or-later. Screen Forge requires helper version 9.12 or later for the frame-upload API.
+
+[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) supplies optional native hardware monitoring. Other dependencies include Pillow, NumPy, psutil, imageio/FFmpeg, PyAudioWPatch and pystray.
+
+Screen Forge is not affiliated with Thermalright, AMD, ASUS or Lian Li.
+
+## Additional documentation
+
+- [CPU temperature sources](README-CPU-Temperature.txt)
+- [Sensor setup](README-Sensors.txt)
+- [LCD gauges](README-Gauges.txt)
+- [Custom theme editor](README-Theme-Editor.txt)
+- [Factory themes](README-Factory-Themes.txt)
+- [Fonts and borders](README-Fonts-And-Borders.txt)
+- [Cyberpunk themes](README-Cyberpunk-Themes.txt)
+- [Windows startup and tray](README-Startup.txt)
