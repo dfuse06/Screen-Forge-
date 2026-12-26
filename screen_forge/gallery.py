@@ -6,10 +6,13 @@ from tkinter import ttk, filedialog, messagebox
 from PIL import Image, ImageTk
 from .factory import FACTORY, create_factory, personal_dir
 from .themes import Theme, render
+from .layers import LayerMedia
 from .window_style import style_native
 
-SAMPLE={"cpu":24,"gpu":37,"ram":34,"cpu_temp":58,"gpu_temp":41}
-WAVE=[.24*math.sin(i*.14)+.12*math.sin(i*.5)+.09*math.cos(i*.8) for i in range(320)]
+SAMPLE={"cpu":24,"gpu":37,"ram":34,"cpu_temp":58,"gpu_temp":41,"history_capacity":60,
+        "history":{"cpu_temp":[58+9*math.sin(i*.31)+4*math.cos(i*.67) for i in range(60)],
+                   "gpu_temp":[41+5*math.sin(i*.27+1) for i in range(60)]}}
+WAVE=[(.12+.45*math.sin(i*.031)**2)*math.sin(i*.15) for i in range(320)]
 
 class Gallery:
     def __init__(self,studio):
@@ -36,7 +39,10 @@ class Gallery:
         for i,p in enumerate(FACTORY):
             card=ttk.Frame(grid,padding=8);card.grid(row=i//2,column=i%2,sticky="nsew",padx=5,pady=5)
             t=create_factory(p.name,Theme(title="SCREEN FORGE",width=1280,height=480))
-            im=render(t,WAVE,.65,SAMPLE,size=(640,240),animation_time=1.2)
+            media=LayerMedia()
+            try:
+                im=render(t,WAVE,.65,SAMPLE,size=(640,240),animation_time=1.2,layer_frames=media.frames(t.layers))
+            finally:media.close()
             im.thumbnail((340,128),Image.Resampling.LANCZOS)
             photo=ImageTk.PhotoImage(im,master=self.win);self.photos.append(photo)
             ttk.Button(card,image=photo,command=lambda name=p.name:self.apply(name)).pack(fill="x")

@@ -13,9 +13,12 @@ class FactoryPreset:
     secondary: str
     background: str
 
+ASSET_DIR=Path(__file__).resolve().parent/"assets"
 FACTORY = (
     FactoryPreset("Performance Rings", "CPU and GPU temperatures, live utilization rings and memory.", "#b46cff", "#4bc6ff", "#080a13"),
     FactoryPreset("Neon Spectrum", "Playback-driven spectrum and waveform with a gradient accent.", "#b46cff", "#4bc6ff", "#070a17"),
+    FactoryPreset("Cyberpunk", "Live CPU/GPU temperature history with cyan and violet line graphs.", "#35d8ff", "#d88cff", "#08111b"),
+    FactoryPreset("Cyberpunk Supercar", "Original neon supercar wallpaper with live CPU, GPU and memory overlays.", "#34d8ff", "#d88cff", "#080a13"),
     FactoryPreset("Color Forge Cards", "Animated fans, AIO and GPU lighting cards; local preview.", "#b46cff", "#4bc6ff", "#0b0b17"),
     FactoryPreset("Custom Wallpaper", "Add your own image, GIF or video behind live hardware readings.", "#56d9ff", "#a78bfa", "#10192b"),
     FactoryPreset("Minimal Clock", "Large clock, date and live hardware readouts.", "#f2f5ff", "#6dd5ff", "#090d14"),
@@ -43,8 +46,21 @@ def create_factory(name, current=None):
                   layer("Gauge",q,label=source.gpu_label,x=34.5,y=17,w=31,h=76,metric="gpu_temp"),
                   layer("Gauge",p,label=source.ram_label,x=67,y=17,w=31,h=76,metric="ram"),accent()]
     elif name=="Neon Spectrum":
-        t.layers=[heading(),layer("Spectrum",p,label="Playback spectrum",x=5,y=22,w=90,h=48,effect="Gradient",audio=True),
-                  layer("Wave",q,label="Playback wave",x=5,y=76,w=90,h=17,audio=True),accent()]
+        t.layers=[heading(),layer("Audio ribbon",p,label="Playback ribbon",x=5,y=22,w=90,h=72,
+                                  effect="Gradient",audio=True)]
+    elif name=="Cyberpunk":
+        t.layers=[layer("Text",p,label="CYBERPUNK",x=3,y=2,w=29,h=12),
+                  layer("Text","#cdd9e7",label="TEMPERATURE HISTORY",x=38,y=2,w=59,h=12),
+                  layer("Temperature history",p,label="CPU / GPU history",x=3,y=17,w=94,h=62,audio=True),
+                  layer("Inline metric",p,label=source.cpu_label,x=3,y=80,w=35,h=15,metric="cpu_temp"),
+                  layer("Inline metric",q,label=source.gpu_label,x=62,y=80,w=35,h=15,metric="gpu_temp")]
+    elif name=="Cyberpunk Supercar":
+        t.layers=[layer("Media",label="Wallpaper",x=0,y=0,w=100,h=100,fit="cover",
+                        path=str(ASSET_DIR/"cyberpunk-supercar.png")),
+                  layer("Inline metric","#f5f1ff",label=source.cpu_label,x=4,y=5,w=21,h=15,metric="cpu_temp"),
+                  layer("Inline metric","#f5f1ff",label=source.gpu_label,x=26,y=5,w=21,h=15,metric="gpu_temp"),
+                  layer("Inline metric","#f5f1ff",label=source.ram_label,x=48,y=5,w=25,h=15,metric="ram"),
+                  layer("Solid",q,x=0,y=98,w=100,h=2,audio=True,label="Audio accent")]
     elif name=="Color Forge Cards":
         t.layers=preset("Color Forge cards")
         t.layers[0]["label"]=title+" / COLOR FORGE"

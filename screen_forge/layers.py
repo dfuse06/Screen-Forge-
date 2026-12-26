@@ -10,7 +10,7 @@ from functools import lru_cache
 from .fonts import font_path,load_font
 import os
 
-KINDS = ("Text", "Gauge", "Wave", "Spectrum", "RGB strip", "Color Forge card", "Media", "Clock", "Solid", "Metric", "Backdrop")
+KINDS = ("Text", "Gauge", "Wave", "Spectrum", "RGB strip", "Color Forge card", "Media", "Clock", "Solid", "Metric", "Backdrop", "Inline metric", "Temperature history", "Audio ribbon")
 EFFECTS = ("Static", "Gradient", "Chase", "Pulse", "Rainbow")
 METRICS = ("cpu", "gpu", "ram", "cpu_temp", "gpu_temp")
 DEVICES = ("Fans", "AIO", "GPU", "Other")
@@ -147,7 +147,7 @@ def _layer_font(family,size,bold):
         except OSError:pass
     return _font(size,bold)
 
-def _tile(layer,size,samples,level,metrics,media_frames,t,font_file=""):
+def _tile(layer,size,samples,level,metrics,media_frames,t,font_file="",accent_color="#d88cff"):
     from .themes import _fit_font
     w,h=size;im=Image.new("RGBA",size);d=ImageDraw.Draw(im);kind=layer["kind"];col=_effect(layer,t,level=level)
     def label(s,x,y,fs,color="#f4f0ff",bold=False,maxw=None):
@@ -169,6 +169,63 @@ def _tile(layer,size,samples,level,metrics,media_frames,t,font_file=""):
             left=round(w*(.13+j*.25)); span=round(w*.55)
             d.line((left-span,h,left+span,0),fill=(27+j*4,35+j*4,63+j*5,255),width=max(1,round(w*.002)))
         d.line((0,h*.62,w,h*.62),fill=(42,57,84,255),width=max(1,round(h*.003)))
+    elif kind=="Inline metric":
+        key=layer["metric"];value=_metric(metrics,key)
+        radius=max(1,round(min(w,h)*.18))
+        d.rounded_rectangle((0,0,w-1,h-1),radius=radius,fill=(6,10,20,212))
+        label(layer["label"].upper()+"  "+("—" if value is None else f"{value:.0f}"+("°C" if key.endswith("temp") else "%")),
+              w/2,h/2,h*.49,col,True,maxw=w*.93)
+    elif kind=="Temperature history":
+        # Plot the recorded samples on a fixed 0–120 °C axis; no fabricated line.
+        history=metrics.get("history",{})
+        count=max(2,min(240,int(metrics.get("history_capacity",60))))
+        left,right=w*.035,w*.965;top,bottom=h*.10,h*.88
+        for v in range(0,121,20):
+            y=bottom-v/120*(bottom-top)
+            d.line((left,y,right,y),fill=(29,47,63,255),width=max(1,round(h*.003)))
+        thickness=max(1,round(h*.014))
+        for key,color in (("cpu_temp",col),("gpu_temp",tuple(int(accent_color[i:i+2],16) for i in (1,3,5))+(255,))):
+            values=history.get(key,[])[-count:]
+            points=[]
+            for i,val in enumerate(values):
+                try:n=float(val)
+                except (TypeError,ValueError):n=float("nan")
+                if not math.isfinite(n) or n<=0:
+                    if len(points)>1:d.line(points,fill=color,width=thickness,joint="curve")
+                    points=[];continue
+                x=right-(len(values)-1-i)/(count-1)*(right-left)
+                y=bottom-min(120,n)/120*(bottom-top)
+                points.append((x,y))
+                r=max(1,thickness//2);d.ellipse((x-r,y-r,x+r,y+r),fill=color)
+            if len(points)>1:d.line(points,fill=color,width=thickness,joint="curve")
+        if not any(v is not None for k in ("cpu_temp","gpu_temp") for v in history.get(k,[])):
+            label("Waiting for sensor history",w/2,h/2,h*.10,"#93a9ba")
+    elif kind=="Audio ribbon":
+        # Mirror real per-window waveform RMS about the center, with rounded caps.
+        wave=np.nan_to_num(np.asarray(samples,dtype=float).reshape(-1),nan=0,posinf=0,neginf=0)
+        if wave.size<2:wave=np.zeros(2)
+        wave=np.clip(wave,-1,1)
+        n=min(50,max(8,w//12))
+        # Interpolate a measured waveform to enough samples for each envelope bar.
+        vals=np.interp(np.linspace(0,len(wave)-1,n*16),np.arange(len(wave)),wave)
+        env=np.sqrt(np.mean(vals.reshape(n,16)**2,axis=1))
+        cy=h*.52;spacing=w/n
+        primary=tuple(int(layer["color"][i:i+2],16) for i in (1,3,5))
+        secondary=tuple(int(accent_color[i:i+2],16) for i in (1,3,5))
+        def mix(pos):return tuple(round(a+(b-a)*pos) for a,b in zip(primary,secondary))+(255,)
+        for j,amp in enumerate(env):
+            x=(j+.5)*spacing
+            half=max(1,min(h*.45,float(amp)*h*.72))
+            halfw=max(1,spacing*.29)
+            d.rounded_rectangle((int(x-halfw),int(cy-half),int(x+halfw),int(cy+half)),
+                                radius=max(1,int(min(halfw,half))),fill=mix(j/max(1,n-1)))
+        # Overlay a thin, smoothed copy of the actual playback waveform.
+        trace=np.interp(np.linspace(0,len(wave)-1,max(2,w)),np.arange(len(wave)),wave)
+        kernel=max(1,min(25,w//30))
+        if kernel>1:trace=np.convolve(trace,np.ones(kernel)/kernel,mode="same")
+        for j in range(1,len(trace)):
+            d.line((j-1,cy-float(trace[j-1])*h*.36,j,cy-float(trace[j])*h*.36),
+                   fill=mix(j/max(1,w-1)),width=max(1,round(h*.009)))
     elif kind=="Metric":
         key=layer["metric"];value=_metric(metrics,key)
         radius=max(2,round(min(w,h)*.09))
@@ -230,12 +287,12 @@ def _tile(layer,size,samples,level,metrics,media_frames,t,font_file=""):
     return im
 
 
-def render_layers(img,layers,samples,level,metrics,media_frames=None,animation_time=None,*,font_file=""):
+def render_layers(img,layers,samples,level,metrics,media_frames=None,animation_time=None,*,font_file="",accent_color="#4bc6ff"):
     t=time.monotonic() if animation_time is None else animation_time
     out=img.convert("RGBA");w,h=out.size
     for l in layers:
         if not l["visible"]:continue
         x=min(w-1,round(w*l["x"]/100));y=min(h-1,round(h*l["y"]/100))
         tw=max(1,min(w-x,round(w*l["w"]/100)));th=max(1,min(h-y,round(h*l["h"]/100)))
-        out.alpha_composite(_tile(l,(tw,th),samples,level,metrics,media_frames or {},t,font_file),(x,y))
+        out.alpha_composite(_tile(l,(tw,th),samples,level,metrics,media_frames or {},t,font_file,accent_color),(x,y))
     return out.convert("RGB")

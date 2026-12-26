@@ -233,7 +233,7 @@ def render(theme, samples=(), level=0, metrics=None, media=None, size=None, now=
     wave=np.clip(wave*theme.sensitivity,-1,1)
     level=max(0,min(1,level*theme.sensitivity))
     if theme.mode=="Custom":
-        img=render_layers(img,theme.layers,wave,level,metrics or {},layer_frames,animation_time,font_file=theme.font_file)
+        img=render_layers(img,theme.layers,wave,level,metrics or {},layer_frames,animation_time,font_file=theme.font_file,accent_color=theme.secondary)
         d=ImageDraw.Draw(img)
     elif media is not None and theme.mode=="Media":
         if theme.fit=="cover":

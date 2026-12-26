@@ -16,25 +16,47 @@ from .gallery import Gallery
 from .font_picker import FontPicker
 from .fonts import name_display
 from .window_style import style_native
+from .session import Session, device_key
+from .history import SensorHistory
+from .tray import Tray
 
 ROOT=Path(__file__).resolve().parents[1]
 BG="#101019"; PANEL="#191925"; BORDER="#2f2d40"; TEXT="#f3effa"; MUTED="#aca6be"; ACC="#b46cff"
 
 class Studio:
-    def __init__(self,root):
+    def __init__(self,root,start_in_tray=False):
         self.root=root
+        self.tray=Tray()
+        self.start_in_tray=bool(start_in_tray and sys.platform=="win32")
+        self.hidden_to_tray=self.start_in_tray
+        if self.start_in_tray:root.withdraw()
         root.title("Screen Forge | LCD Studio")
         root.geometry("1120x760")
         root.minsize(900,660)
         root.configure(bg=BG)
         style_native(root)
-        self.theme=Theme()
+        self.session=Session()
+        self.theme=self.session.load()
         self.media=None
+        self.auto_attempts=0
+        self.next_session_save=0
+        self.restore_notice=self.session.error
+        if self.theme.mode=="Media" and self.theme.media:
+            try:
+                self.media=Media(self.theme.media)
+                self.media.frame(0)
+            except Exception as exc:
+                if self.media:self.media.close()
+                self.media=None
+                self.restore_notice="Saved media unavailable: "+str(exc)
+                self.theme.mode="Solid"
         self.layer_media=LayerMedia()
         self.preview_geometry=None
         self.output=None
         self.audio=MusicMonitor()
         self.metrics=Metrics()
+        self.history=SensorHistory()
+        self.history_source=None
         self.photo=None
         self.closing=False
         self.frame_time=0
@@ -44,8 +66,63 @@ class Studio:
         self.style()
         self.build()
         self.sync_from_theme()
-        root.protocol("WM_DELETE_WINDOW",self.close)
+        root.protocol("WM_DELETE_WINDOW",self.request_close)
+        root.bind("<Unmap>",self.on_unmap,add="+")
+        if self.tray.start():
+            root.after(100,self.poll_tray)
+            if self.start_in_tray:root.after(8000,self.tray_timeout)
+        elif self.start_in_tray:self.show_editor()
+        if self.restore_notice:self.status.configure(text=self.restore_notice)
+        if self.session.audio:
+            try:
+                self.audio.start()
+                self.audio_btn.configure(text="Disable playback audio")
+            except Exception as exc:
+                self.status.configure(text="Audio restore: "+str(exc))
+        if self.session.auto_connect:
+            self.auto_attempts=3
+            root.after(1500,self.try_auto_connect)
         root.after(30,self.tick)
+
+    def show_editor(self):
+        self.hidden_to_tray=False
+        self.root.deiconify()
+        self.root.lift()
+        self.frame_time=0
+
+    def hide_editor(self):
+        if not self.tray.ready.is_set():return False
+        self.save_session()
+        self.hidden_to_tray=True
+        self.root.withdraw()
+        return True
+
+    def on_unmap(self,event):
+        if event.widget is self.root and self.root.state()=="iconic" and not self.closing:
+            self.root.after_idle(self.hide_if_minimized)
+
+    def hide_if_minimized(self):
+        if not self.closing and self.root.state()=="iconic":
+            self.hide_editor()
+
+    def request_close(self):
+        if not self.hide_editor():self.close()
+
+    def tray_timeout(self):
+        if self.hidden_to_tray and not self.tray.ready.is_set() and not self.closing:
+            self.show_editor()
+            self.status.configure(text="Tray not available; showing editor.")
+
+    def poll_tray(self):
+        if self.closing:return
+        for action,message in self.tray.drain():
+            if action=="open":self.show_editor()
+            elif action=="exit":
+                self.close();return
+            elif action=="error":
+                if self.hidden_to_tray:self.show_editor()
+                self.status.configure(text="Tray unavailable: "+message)
+        self.root.after(100,self.poll_tray)
 
     def style(self):
         s=ttk.Style(self.root);s.theme_use("clam")
@@ -165,8 +242,11 @@ class Studio:
         ttk.Combobox(controls,textvariable=self.vars["fit"],values=("cover","contain"),state="readonly").pack(fill="x",pady=(2,8))
         ttk.Separator(controls).pack(fill="x",pady=6)
         self.label(controls,"Physical display",12,TEXT,True).pack(anchor="w",pady=(2,6))
-        self.key=tk.StringVar(value="0416:5302")
+        self.key=tk.StringVar(value=self.session.key)
         self.field(controls,"Device key",ttk.Entry(controls,textvariable=self.key))
+        self.auto_connect=tk.BooleanVar(value=self.session.auto_connect)
+        ttk.Checkbutton(controls,text="Connect LCD on startup",variable=self.auto_connect,
+                        command=self.toggle_auto_connect).pack(anchor="w",pady=4)
         actions=tk.Frame(controls,bg=PANEL);actions.pack(fill="x",pady=5)
         self.connect_btn=ttk.Button(actions,text="Connect LCD",style="Primary.TButton",command=self.connect)
         self.connect_btn.pack(side="left",expand=True,fill="x",padx=(0,5))
@@ -336,15 +416,53 @@ class Studio:
             try:self.last_render.rotate(self.theme.rotation,expand=True).save(path);self.status.configure(text="Exported: "+Path(path).name)
             except Exception as exc:messagebox.showerror("Export",str(exc),parent=self.root)
 
+    def save_session(self):
+        try:
+            self.sync_to_theme()
+            self.session.save(self.theme,self.key.get(),self.auto_connect.get(),
+                              bool(self.audio.thread and self.audio.thread.is_alive()))
+        except Exception as exc:
+            self.status.configure(text="Session save: "+str(exc))
+
+    def toggle_auto_connect(self):
+        if self.auto_connect.get():
+            if not messagebox.askyesno("Automatic LCD connection",
+                    "Screen Forge will connect to this LCD when it opens. "
+                    "Disable official Thermalright TRCC startup and close TRCC before using this option. "
+                    "Screen Forge will not close other apps. Enable automatic connection?",parent=self.root):
+                self.auto_connect.set(False)
+            elif self.output is None:
+                self.auto_attempts=3
+                self.try_auto_connect()
+        else:
+            self.auto_attempts=0
+        self.save_session()
+
+    def try_auto_connect(self):
+        if self.closing or self.output or not self.auto_connect.get() or not self.auto_attempts:return
+        if device_key(self.key.get())!=self.key.get():
+            self.auto_attempts=0
+            self.status.configure(text="Invalid LCD device key; automatic connection skipped.")
+            return
+        self.auto_attempts-=1
+        self.start_output()
+
     def connect(self):
         if self.output:return
         if not messagebox.askyesno("Connect LCD","Close the official Thermalright TRCC application (including tray) before continuing. Screen Forge will temporarily take over the LCD. No firmware flashing or driver changes. Continue?",parent=self.root):return
+        self.auto_attempts=0
+        self.start_output()
+
+    def start_output(self):
+        if self.output or self.closing:return
+        self.save_session()
         self.output=Output(ROOT,self.key.get())
         self.connect_btn.configure(state="disabled")
         self.stop_btn.configure(state="normal")
         self.conn_label.configure(text="●  CONNECTING",fg="#f4c66d")
 
     def stop_output(self):
+        self.auto_attempts=0
         if self.output:
             self.output.stop.set()
             self.stop_btn.configure(state="disabled")
@@ -355,22 +473,32 @@ class Studio:
             while not self.output.events.empty():
                 state,msg=self.output.events.get_nowait()
                 self.status.configure(text=msg)
-                if state=="connected":self.conn_label.configure(text="●  LCD CONNECTED",fg="#57eac0")
+                if state=="connected":
+                    self.auto_attempts=0
+                    self.conn_label.configure(text="●  LCD CONNECTED",fg="#57eac0")
                 if state=="error":self.conn_label.configure(text="●  LCD ERROR",fg="#ff817b")
                 if state=="stopped":
                     self.conn_label.configure(text="●  PREVIEW",fg=ACC)
                     self.connect_btn.configure(state="normal")
                     self.stop_btn.configure(state="disabled")
-            if not self.output.thread.is_alive():self.output=None
+            if not self.output.thread.is_alive():
+                self.output=None
+                if self.auto_attempts and not self.closing and self.auto_connect.get():
+                    self.status.configure(text=f"LCD unavailable; retrying in 5s ({self.auto_attempts} attempts left)")
+                    self.root.after(5000,self.try_auto_connect)
         if self.closing:
             if self.output is None:
                 self.audio.close();self.metrics.close()
                 if self.media:self.media.close()
                 self.layer_media.close()
+                self.tray.stop()
                 self.root.destroy();return
             self.root.after(50,self.tick);return
         try:
             self.sync_to_theme()
+            if time.monotonic()>=self.next_session_save:
+                self.save_session()
+                self.next_session_save=time.monotonic()+2
             samples,level=self.audio.visual_snapshot()
             state=self.audio.status()
             self.audio_label.configure(text=state.get("error") or ("Playback: "+str(state.get("source") or "connecting") if state["active"] else "Audio capture is off"))
@@ -393,34 +521,59 @@ class Studio:
                     detail="Automatic CPU package/die selection"
                 self.cpu_source_status.configure(text=f"{detail} · {valid_count}/{len(candidates)} readable")
                 metrics=self.metrics.snapshot(selection)
+                if selection!=self.history_source:
+                    self.history.reset();self.history_source=selection
+                self.history.sample(metrics,now)
+                metrics["history"]=self.history.snapshot()
+                metrics["history_capacity"]=self.history.capacity
                 self.sensor_label.configure(text=self.metrics.status(selection))
                 layer_frames=self.layer_media.frames(self.theme.layers) if self.theme.mode=="Custom" else None
                 self.last_render=render(self.theme,samples,level,metrics,media_frame,size,layer_frames=layer_frames,animation_time=now)
                 if self.output and self.output.size:self.output.offer(self.last_render)
-                max_w=max(1,self.preview.winfo_width()-24);max_h=max(1,self.preview.winfo_height()-24)
-                display=self.last_render.rotate(self.theme.rotation,expand=True);display.thumbnail((max_w,max_h),Image.Resampling.LANCZOS)
-                # Scale a small panel for a usable, pixel-accurate aspect preview.
-                factor=min(max_w/display.width,max_h/display.height)
-                if factor>1:display=display.resize((round(display.width*factor),round(display.height*factor)),Image.Resampling.NEAREST)
-                self.preview_geometry=((self.preview.winfo_width()-display.width)/2,(self.preview.winfo_height()-display.height)/2,display.width,display.height)
-                self.photo=ImageTk.PhotoImage(display)
-                self.preview.coords(self.preview_item,self.preview.winfo_width()/2,self.preview.winfo_height()/2)
-                self.preview.itemconfigure(self.preview_item,image=self.photo)
-                chosen=self.layer_editor.current() if self.theme.mode=="Custom" else None
-                if chosen and chosen["visible"] and (self.show_outline.get() or self.layer_editor.drag is not None):
-                    px,py,pw,ph=self.preview_geometry
-                    self.preview.coords(self.selection_box,px+pw*chosen["x"]/100,py+ph*chosen["y"]/100,px+pw*(chosen["x"]+chosen["w"])/100,py+ph*(chosen["y"]+chosen["h"])/100)
-                    self.preview.itemconfigure(self.selection_box,state="normal")
-                else:self.preview.itemconfigure(self.selection_box,state="hidden")
+                if not self.hidden_to_tray:
+                    max_w=max(1,self.preview.winfo_width()-24);max_h=max(1,self.preview.winfo_height()-24)
+                    display=self.last_render.rotate(self.theme.rotation,expand=True);display.thumbnail((max_w,max_h),Image.Resampling.LANCZOS)
+                    # Scale a small panel for a usable, pixel-accurate aspect preview.
+                    factor=min(max_w/display.width,max_h/display.height)
+                    if factor>1:display=display.resize((round(display.width*factor),round(display.height*factor)),Image.Resampling.NEAREST)
+                    self.preview_geometry=((self.preview.winfo_width()-display.width)/2,(self.preview.winfo_height()-display.height)/2,display.width,display.height)
+                    self.photo=ImageTk.PhotoImage(display)
+                    self.preview.coords(self.preview_item,self.preview.winfo_width()/2,self.preview.winfo_height()/2)
+                    self.preview.itemconfigure(self.preview_item,image=self.photo)
+                    chosen=self.layer_editor.current() if self.theme.mode=="Custom" else None
+                    if chosen and chosen["visible"] and (self.show_outline.get() or self.layer_editor.drag is not None):
+                        px,py,pw,ph=self.preview_geometry
+                        self.preview.coords(self.selection_box,px+pw*chosen["x"]/100,py+ph*chosen["y"]/100,px+pw*(chosen["x"]+chosen["w"])/100,py+ph*(chosen["y"]+chosen["h"])/100)
+                        self.preview.itemconfigure(self.selection_box,state="normal")
+                    else:self.preview.itemconfigure(self.selection_box,state="hidden")
                 self.frame_time=now;self.last_error=""
         except Exception as exc:
             if self.last_error!=str(exc):self.last_error=str(exc);self.status.configure(text="Preview error: "+str(exc))
         self.root.after(30,self.tick)
 
     def close(self):
+        if self.closing:return
+        self.save_session()
         self.closing=True
         self.stop_output()
 
 def main():
-    root=tk.Tk();Studio(root);root.mainloop()
+    handle=None
+    if sys.platform=="win32":
+        import ctypes
+        from ctypes import wintypes
+        kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+        kernel.CreateMutexW.argtypes=(ctypes.c_void_p,wintypes.BOOL,wintypes.LPCWSTR)
+        kernel.CreateMutexW.restype=wintypes.HANDLE
+        kernel.CloseHandle.argtypes=(wintypes.HANDLE,)
+        kernel.CloseHandle.restype=wintypes.BOOL
+        handle=kernel.CreateMutexW(None,False,r"Local\ScreenForgeLCDStudio")
+        if not handle:raise ctypes.WinError(ctypes.get_last_error())
+        if ctypes.get_last_error()==183:
+            kernel.CloseHandle(handle)
+            return
+    try:
+        root=tk.Tk();Studio(root,start_in_tray="--tray" in sys.argv[1:]);root.mainloop()
+    finally:
+        if handle:kernel.CloseHandle(handle)
 
