@@ -1,0 +1,8 @@
+.venv/
+.trcc-venv/
+vendor/
+__pycache__/
+*.pyc
+*.log
+*.bak
+*.tmp

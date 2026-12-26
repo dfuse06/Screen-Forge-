@@ -1,0 +1,300 @@
+﻿"""Native, standalone Screen Forge interface. No Color Forge dependency."""
+from pathlib import Path
+import sys
+import time
+import tkinter as tk
+from tkinter import ttk, colorchooser, filedialog, messagebox
+from PIL import Image, ImageTk
+from .themes import Theme, Media, render, MODES
+from .audio import MusicMonitor
+from .monitor import Metrics
+from .device import Output
+
+ROOT=Path(__file__).resolve().parents[1]
+BG="#101019"; PANEL="#191925"; BORDER="#2f2d40"; TEXT="#f3effa"; MUTED="#aca6be"; ACC="#b46cff"
+
+class Studio:
+    def __init__(self,root):
+        self.root=root
+        root.title("Screen Forge | LCD Studio")
+        root.geometry("1120x760")
+        root.minsize(900,660)
+        root.configure(bg=BG)
+        self.theme=Theme()
+        self.media=None
+        self.output=None
+        self.audio=MusicMonitor()
+        self.metrics=Metrics()
+        self.photo=None
+        self.closing=False
+        self.frame_time=0
+        self.last_render=None
+        self.last_error=""
+        self.vars={}
+        self.style()
+        self.build()
+        self.sync_from_theme()
+        root.protocol("WM_DELETE_WINDOW",self.close)
+        root.after(30,self.tick)
+
+    def style(self):
+        s=ttk.Style(self.root);s.theme_use("clam")
+        s.configure(".",background=PANEL,foreground=TEXT,font=("Segoe UI",10),bordercolor=BORDER)
+        s.configure("TFrame",background=PANEL)
+        s.configure("TLabel",background=PANEL,foreground=TEXT)
+        s.configure("TButton",background="#28263a",foreground=TEXT,borderwidth=0,padding=(10,8))
+        s.map("TButton",background=[("active","#41385b"),("disabled","#23232c")],foreground=[("disabled","#686477")])
+        s.configure("Primary.TButton",background="#7847c3",foreground="#fff")
+        s.map("Primary.TButton",background=[("active","#9858e8"),("disabled","#40334b")])
+        s.configure("TCombobox",fieldbackground="#222234",background="#302a43",foreground=TEXT,arrowcolor=TEXT)
+        s.map("TCombobox",fieldbackground=[("readonly","#222234")],foreground=[("readonly",TEXT)])
+        s.configure("TEntry",fieldbackground="#222234",foreground=TEXT,insertcolor=TEXT,padding=6)
+        s.configure("TSpinbox",fieldbackground="#222234",foreground=TEXT,arrowcolor=TEXT)
+        s.configure("TCheckbutton",background=PANEL,foreground=TEXT)
+        s.map("TCheckbutton",background=[("active",PANEL)])
+        s.configure("Horizontal.TScale",background=PANEL,troughcolor="#322b48")
+
+    def label(self,parent,text,size=10,color=TEXT,bold=False,**kw):
+        return tk.Label(parent,text=text,bg=kw.pop("bg",PANEL),fg=color,font=("Segoe UI",size,"bold" if bold else "normal"),**kw)
+
+    def build(self):
+        header=tk.Frame(self.root,bg=BG);header.pack(fill="x",padx=24,pady=(18,12))
+        left=tk.Frame(header,bg=BG);left.pack(side="left")
+        self.label(left,"SCREEN FORGE",23,TEXT,True,bg=BG).pack(anchor="w")
+        self.label(left,"LCD Studio",10,MUTED,bg=BG).pack(anchor="w")
+        self.conn_label=self.label(header,"â—  PREVIEW",11,ACC,True,bg=BG);self.conn_label.pack(side="right",padx=8)
+        body=tk.Frame(self.root,bg=BG);body.pack(fill="both",expand=True,padx=24)
+        nav=tk.Frame(body,bg=PANEL,width=190,highlightbackground=BORDER,highlightthickness=1);nav.pack(side="left",fill="y",padx=(0,12));nav.pack_propagate(False)
+        self.label(nav,"EFFECTS",10,MUTED,True).pack(anchor="w",padx=14,pady=(17,10))
+        self.mode=tk.StringVar(value=self.theme.mode)
+        self.mode_buttons={}
+        for name in MODES:
+            btn=ttk.Button(nav,text=name,command=lambda n=name:self.select_mode(n))
+            btn.pack(fill="x",padx=10,pady=3);self.mode_buttons[name]=btn
+        ttk.Separator(nav).pack(fill="x",padx=12,pady=16)
+        self.label(nav,"THEMES",10,MUTED,True).pack(anchor="w",padx=14,pady=(0,8))
+        ttk.Button(nav,text="Open theme",command=self.load_theme).pack(fill="x",padx=10,pady=3)
+        ttk.Button(nav,text="Save theme",command=self.save_theme).pack(fill="x",padx=10,pady=3)
+        ttk.Button(nav,text="Export PNG",command=self.export_png).pack(fill="x",padx=10,pady=3)
+
+        center=tk.Frame(body,bg=PANEL,highlightbackground=BORDER,highlightthickness=1);center.pack(side="left",fill="both",expand=True,padx=(0,12))
+        top=tk.Frame(center,bg=PANEL);top.pack(fill="x",padx=16,pady=14)
+        self.label(top,"Live canvas",13,TEXT,True).pack(side="left")
+        self.res_text=self.label(top,"320 Ã— 240",10,MUTED);self.res_text.pack(side="right")
+        surround=tk.Frame(center,bg="#0c0b13");surround.pack(fill="both",expand=True,padx=16,pady=(0,12))
+        self.preview=tk.Canvas(surround,bg="#0c0b13",highlightthickness=0)
+        self.preview.pack(fill="both",expand=True,padx=8,pady=8)
+        self.preview_item=self.preview.create_image(0,0,anchor="center")
+        self.audio_label=self.label(center,"Audio capture is off",10,MUTED);self.audio_label.pack(anchor="w",padx=16,pady=(0,8))
+        self.audio_btn=ttk.Button(center,text="Enable playback audio",command=self.toggle_audio)
+        self.audio_btn.pack(anchor="w",padx=16,pady=(0,14))
+
+        right=tk.Frame(body,bg=PANEL,width=300,highlightbackground=BORDER,highlightthickness=1);right.pack(side="right",fill="y");right.pack_propagate(False)
+        settings_canvas=tk.Canvas(right,bg=PANEL,highlightthickness=0)
+        settings_scroll=ttk.Scrollbar(right,orient="vertical",command=settings_canvas.yview)
+        settings_scroll.pack(side="right",fill="y")
+        settings_canvas.pack(side="left",fill="both",expand=True)
+        settings_canvas.configure(yscrollcommand=settings_scroll.set)
+        controls=tk.Frame(settings_canvas,bg=PANEL,padx=15,pady=13)
+        controls_window=settings_canvas.create_window(0,0,window=controls,anchor="nw")
+        controls.bind("<Configure>",lambda e:settings_canvas.configure(scrollregion=settings_canvas.bbox("all")))
+        settings_canvas.bind("<Configure>",lambda e:settings_canvas.itemconfigure(controls_window,width=e.width))
+        settings_canvas.bind("<MouseWheel>",lambda e:settings_canvas.yview_scroll(-int(e.delta/120),"units"))
+        self.label(controls,"Theme settings",13,TEXT,True).pack(anchor="w",pady=(0,8))
+        self.vars["title"]=tk.StringVar()
+        self.field(controls,"Display text",ttk.Entry(controls,textvariable=self.vars["title"]))
+        self.color_row=tk.Frame(controls,bg=PANEL);self.color_row.pack(fill="x",pady=(6,8))
+        self.color_buttons={}
+        for name,label in (("primary","Primary"),("secondary","Accent"),("background","Background")):
+            column=tk.Frame(self.color_row,bg=PANEL);column.pack(side="left",expand=True,fill="x",padx=(0,4))
+            self.label(column,label,9,MUTED).pack(anchor="w")
+            b=tk.Button(column,text=" ",relief="flat",command=lambda n=name:self.choose_color(n),cursor="hand2")
+            b.pack(fill="x",pady=4);self.color_buttons[name]=b
+        self.slider(controls,"Brightness","brightness",0,100)
+        self.slider(controls,"Audio sensitivity","sensitivity",.25,5)
+        self.slider(controls,"Text size","font_size",8,32)
+        opts=tk.Frame(controls,bg=PANEL);opts.pack(fill="x",pady=(6,6))
+        for name,label in (("fps","FPS"),("rotation","Rotate")):
+            f=tk.Frame(opts,bg=PANEL);f.pack(side="left",expand=True,fill="x",padx=(0,6))
+            self.label(f,label,9,MUTED).pack(anchor="w")
+            self.vars[name]=tk.StringVar()
+            vals=("5","10","15") if name=="fps" else ("0","90","180","270")
+            ttk.Combobox(f,values=vals,textvariable=self.vars[name],state="readonly",width=8).pack(fill="x")
+        row=tk.Frame(controls,bg=PANEL);row.pack(fill="x",pady=2)
+        for name,label in (("show_title","Text"),("show_stats","Stats overlay")):
+            self.vars[name]=tk.BooleanVar()
+            ttk.Checkbutton(row,text=label,variable=self.vars[name]).pack(side="left",padx=(0,7))
+        ttk.Button(controls,text="Choose image / GIF / video",command=self.pick_media).pack(fill="x",pady=(5,3))
+        self.media_label=self.label(controls,"No media selected",9,MUTED,wraplength=255,justify="left");self.media_label.pack(anchor="w")
+        self.vars["fit"]=tk.StringVar()
+        ttk.Combobox(controls,textvariable=self.vars["fit"],values=("cover","contain"),state="readonly").pack(fill="x",pady=(2,8))
+        ttk.Separator(controls).pack(fill="x",pady=6)
+        self.label(controls,"Physical display",12,TEXT,True).pack(anchor="w",pady=(2,6))
+        self.key=tk.StringVar(value="0416:5302")
+        self.field(controls,"Device key",ttk.Entry(controls,textvariable=self.key))
+        actions=tk.Frame(controls,bg=PANEL);actions.pack(fill="x",pady=5)
+        self.connect_btn=ttk.Button(actions,text="Connect LCD",style="Primary.TButton",command=self.connect)
+        self.connect_btn.pack(side="left",expand=True,fill="x",padx=(0,5))
+        self.stop_btn=ttk.Button(actions,text="Stop",command=self.stop_output,state="disabled");self.stop_btn.pack(side="left")
+        self.status=self.label(self.root,"Ready â€” local preview only",10,MUTED,bg=BG,anchor="w",wraplength=1060)
+        self.status.pack(fill="x",padx=24,pady=12)
+
+    def field(self,parent,name,widget):
+        self.label(parent,name,9,MUTED).pack(anchor="w",pady=(2,2));widget.pack(fill="x",pady=(0,4))
+
+    def slider(self,parent,label,name,low,high):
+        row=tk.Frame(parent,bg=PANEL);row.pack(fill="x")
+        self.label(row,label,9,MUTED).pack(side="left")
+        val=self.label(row,"",9,MUTED);val.pack(side="right")
+        self.vars[name]=tk.DoubleVar()
+        def changed(*_):
+            v=self.vars[name].get()
+            val.configure(text=f"{v:.1f}" if name=="sensitivity" else str(round(v)))
+        self.vars[name].trace_add("write",changed)
+        ttk.Scale(parent,from_=low,to=high,variable=self.vars[name]).pack(fill="x",pady=(1,7))
+
+    def sync_from_theme(self):
+        for name,var in self.vars.items():
+            var.set(getattr(self.theme,name))
+        self.select_mode(self.theme.mode)
+        for name,b in self.color_buttons.items():
+            b.configure(bg=getattr(self.theme,name),activebackground=getattr(self.theme,name))
+        self.media_label.configure(text=Path(self.theme.media).name if self.theme.media else "No media selected")
+
+    def sync_to_theme(self):
+        for name,var in self.vars.items():
+            v=var.get()
+            if name in ("rotation","fps","brightness","font_size"):v=round(float(v))
+            if name=="title":v=str(v)[:60]
+            setattr(self.theme,name,v)
+        self.theme.mode=self.mode.get()
+
+    def select_mode(self,name):
+        self.theme.mode=name;self.mode.set(name)
+        for n,button in self.mode_buttons.items():
+            button.configure(style="Primary.TButton" if n==name else "TButton")
+
+    def choose_color(self,name):
+        _,color=colorchooser.askcolor(color=getattr(self.theme,name),parent=self.root)
+        if color:
+            setattr(self.theme,name,color)
+            self.color_buttons[name].configure(bg=color,activebackground=color)
+
+    def toggle_audio(self):
+        if self.audio.thread and self.audio.thread.is_alive():
+            self.audio.close()
+            self.audio_btn.configure(text="Enable playback audio")
+        else:
+            try:self.audio.start()
+            except Exception as exc:
+                messagebox.showerror("Playback audio",str(exc),parent=self.root);return
+            self.audio_btn.configure(text="Disable playback audio")
+
+    def pick_media(self):
+        path=filedialog.askopenfilename(filetypes=[("Media","*.png *.jpg *.jpeg *.webp *.bmp *.gif *.mp4 *.mkv *.mov *.webm *.avi"),("All files","*.*")])
+        if path:
+            try:self.open_media(path)
+            except Exception as exc:messagebox.showerror("Media",str(exc),parent=self.root)
+
+    def open_media(self,path):
+        new=Media(path)
+        try:new.frame(0)
+        except Exception:
+            new.close();raise
+        if self.media:self.media.close()
+        self.media=new
+        self.theme.media=path
+        self.media_label.configure(text=Path(path).name)
+        self.select_mode("Media")
+
+    def load_theme(self):
+        path=filedialog.askopenfilename(filetypes=[("Screen Forge theme","*.json")])
+        if path:
+            try:
+                t=Theme.load(path)
+                if t.media and t.mode=="Media":self.open_media(t.media)
+                else:
+                    if self.media:self.media.close()
+                    self.media=None
+                self.theme=t;self.sync_from_theme()
+                self.status.configure(text="Theme loaded: "+Path(path).name)
+            except Exception as exc:messagebox.showerror("Theme",str(exc),parent=self.root)
+
+    def save_theme(self):
+        path=filedialog.asksaveasfilename(defaultextension=".json",filetypes=[("Screen Forge theme","*.json")])
+        if path:
+            try:self.sync_to_theme();self.theme.save(path);self.status.configure(text="Theme saved: "+Path(path).name)
+            except Exception as exc:messagebox.showerror("Theme",str(exc),parent=self.root)
+
+    def export_png(self):
+        if self.last_render is None:return
+        path=filedialog.asksaveasfilename(defaultextension=".png",filetypes=[("PNG image","*.png")])
+        if path:
+            try:self.last_render.save(path);self.status.configure(text="Exported: "+Path(path).name)
+            except Exception as exc:messagebox.showerror("Export",str(exc),parent=self.root)
+
+    def connect(self):
+        if self.output:return
+        if not messagebox.askyesno("Connect LCD","Close the official Thermalright TRCC application (including tray) before continuing. Screen Forge will temporarily take over the LCD. No firmware flashing or driver changes. Continue?",parent=self.root):return
+        self.output=Output(ROOT,self.key.get())
+        self.connect_btn.configure(state="disabled")
+        self.stop_btn.configure(state="normal")
+        self.conn_label.configure(text="â—  CONNECTING",fg="#f4c66d")
+
+    def stop_output(self):
+        if self.output:
+            self.output.stop.set()
+            self.stop_btn.configure(state="disabled")
+            self.status.configure(text="Stopping LCD output...")
+
+    def tick(self):
+        if self.output:
+            while not self.output.events.empty():
+                state,msg=self.output.events.get_nowait()
+                self.status.configure(text=msg)
+                if state=="connected":self.conn_label.configure(text="â—  LCD CONNECTED",fg="#57eac0")
+                if state=="error":self.conn_label.configure(text="â—  LCD ERROR",fg="#ff817b")
+                if state=="stopped":
+                    self.conn_label.configure(text="â—  PREVIEW",fg=ACC)
+                    self.connect_btn.configure(state="normal")
+                    self.stop_btn.configure(state="disabled")
+            if not self.output.thread.is_alive():self.output=None
+        if self.closing:
+            if self.output is None:
+                self.audio.close();self.metrics.close()
+                if self.media:self.media.close()
+                self.root.destroy();return
+            self.root.after(50,self.tick);return
+        try:
+            self.sync_to_theme()
+            samples,level=self.audio.visual_snapshot()
+            state=self.audio.status()
+            self.audio_label.configure(text=state.get("error") or ("Playback: "+str(state.get("source") or "connecting") if state["active"] else "Audio capture is off"))
+            size=(self.output.size if self.output and self.output.size else (self.theme.width,self.theme.height))
+            self.res_text.configure(text=f"{size[0]} Ã— {size[1]}")
+            now=time.monotonic()
+            if now-self.frame_time >= 1/max(1,self.theme.fps):
+                media_frame=self.media.frame() if self.media and self.theme.mode=="Media" else None
+                self.last_render=render(self.theme,samples,level,self.metrics.snapshot(),media_frame,size)
+                if self.output and self.output.size:self.output.offer(self.last_render)
+                max_w=max(1,self.preview.winfo_width()-24);max_h=max(1,self.preview.winfo_height()-24)
+                display=self.last_render.rotate(self.theme.rotation, expand=True);display.thumbnail((max_w,max_h),Image.Resampling.LANCZOS)
+                # Scale a small panel for a usable, pixel-accurate aspect preview.
+                factor=min(max_w/display.width,max_h/display.height)
+                if factor>1:display=display.resize((round(display.width*factor),round(display.height*factor)),Image.Resampling.NEAREST)
+                self.photo=ImageTk.PhotoImage(display)
+                self.preview.coords(self.preview_item,self.preview.winfo_width()/2,self.preview.winfo_height()/2)
+                self.preview.itemconfigure(self.preview_item,image=self.photo)
+                self.frame_time=now;self.last_error=""
+        except Exception as exc:
+            if self.last_error!=str(exc):self.last_error=str(exc);self.status.configure(text="Preview error: "+str(exc))
+        self.root.after(30,self.tick)
+
+    def close(self):
+        self.closing=True
+        self.stop_output()
+
+def main():
+    root=tk.Tk();Studio(root);root.mainloop()
+
+

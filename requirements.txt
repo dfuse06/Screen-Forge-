@@ -1,0 +1,6 @@
+Pillow>=10.2
+numpy>=1.26
+psutil>=5.9
+imageio>=2.34
+imageio-ffmpeg>=0.5
+PyAudioWPatch; sys_platform == "win32"
