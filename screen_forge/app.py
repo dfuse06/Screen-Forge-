@@ -1,4 +1,4 @@
-﻿"""Native, standalone Screen Forge interface. No Color Forge dependency."""
+"""Native, standalone Screen Forge interface. No Color Forge dependency."""
 from pathlib import Path
 import sys
 import time
@@ -7,7 +7,7 @@ from tkinter import ttk, colorchooser, filedialog, messagebox
 from PIL import Image, ImageTk
 from .themes import Theme, Media, render, MODES
 from .audio import MusicMonitor
-from .monitor import Metrics
+from .monitor import Metrics, AUTO_CPU
 from .device import Output
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -62,7 +62,7 @@ class Studio:
         left=tk.Frame(header,bg=BG);left.pack(side="left")
         self.label(left,"SCREEN FORGE",23,TEXT,True,bg=BG).pack(anchor="w")
         self.label(left,"LCD Studio",10,MUTED,bg=BG).pack(anchor="w")
-        self.conn_label=self.label(header,"â—  PREVIEW",11,ACC,True,bg=BG);self.conn_label.pack(side="right",padx=8)
+        self.conn_label=self.label(header,"●  PREVIEW",11,ACC,True,bg=BG);self.conn_label.pack(side="right",padx=8)
         body=tk.Frame(self.root,bg=BG);body.pack(fill="both",expand=True,padx=24)
         nav=tk.Frame(body,bg=PANEL,width=190,highlightbackground=BORDER,highlightthickness=1);nav.pack(side="left",fill="y",padx=(0,12));nav.pack_propagate(False)
         self.label(nav,"EFFECTS",10,MUTED,True).pack(anchor="w",padx=14,pady=(17,10))
@@ -70,7 +70,7 @@ class Studio:
         self.mode_buttons={}
         for name in MODES:
             btn=ttk.Button(nav,text=name,command=lambda n=name:self.select_mode(n))
-            btn.pack(fill="x",padx=10,pady=3);self.mode_buttons[name]=btn
+            btn.pack(fill="x",padx=10,pady=2);self.mode_buttons[name]=btn
         ttk.Separator(nav).pack(fill="x",padx=12,pady=16)
         self.label(nav,"THEMES",10,MUTED,True).pack(anchor="w",padx=14,pady=(0,8))
         ttk.Button(nav,text="Open theme",command=self.load_theme).pack(fill="x",padx=10,pady=3)
@@ -80,11 +80,13 @@ class Studio:
         center=tk.Frame(body,bg=PANEL,highlightbackground=BORDER,highlightthickness=1);center.pack(side="left",fill="both",expand=True,padx=(0,12))
         top=tk.Frame(center,bg=PANEL);top.pack(fill="x",padx=16,pady=14)
         self.label(top,"Live canvas",13,TEXT,True).pack(side="left")
-        self.res_text=self.label(top,"320 Ã— 240",10,MUTED);self.res_text.pack(side="right")
+        self.res_text=self.label(top,"320 × 240",10,MUTED);self.res_text.pack(side="right")
         surround=tk.Frame(center,bg="#0c0b13");surround.pack(fill="both",expand=True,padx=16,pady=(0,12))
         self.preview=tk.Canvas(surround,bg="#0c0b13",highlightthickness=0)
         self.preview.pack(fill="both",expand=True,padx=8,pady=8)
         self.preview_item=self.preview.create_image(0,0,anchor="center")
+        self.sensor_label=self.label(center,"Waiting for sensors...",9,MUTED)
+        self.sensor_label.pack(anchor="w",padx=16,pady=(0,4))
         self.audio_label=self.label(center,"Audio capture is off",10,MUTED);self.audio_label.pack(anchor="w",padx=16,pady=(0,8))
         self.audio_btn=ttk.Button(center,text="Enable playback audio",command=self.toggle_audio)
         self.audio_btn.pack(anchor="w",padx=16,pady=(0,14))
@@ -103,6 +105,17 @@ class Studio:
         self.label(controls,"Theme settings",13,TEXT,True).pack(anchor="w",pady=(0,8))
         self.vars["title"]=tk.StringVar()
         self.field(controls,"Display text",ttk.Entry(controls,textvariable=self.vars["title"]))
+        self.gauge_fields=tk.Frame(controls,bg=PANEL)
+        self.gauge_fields.pack(fill="x")
+        for name,label in (("cpu_label","CPU gauge label"),("gpu_label","GPU gauge label"),("ram_label","RAM gauge label")):
+            self.vars[name]=tk.StringVar()
+            self.field(self.gauge_fields,label,ttk.Entry(self.gauge_fields,textvariable=self.vars[name]))
+        self.vars["cpu_temp_source"]=tk.StringVar()
+        self.cpu_source_box=ttk.Combobox(controls,textvariable=self.vars["cpu_temp_source"],
+            state="readonly",values=(AUTO_CPU,))
+        self.field(controls,"CPU temperature source",self.cpu_source_box)
+        self.cpu_source_status=self.label(controls,"Waiting for temperature sensors...",9,MUTED,wraplength=250,justify="left")
+        self.cpu_source_status.pack(anchor="w",pady=(0,4))
         self.color_row=tk.Frame(controls,bg=PANEL);self.color_row.pack(fill="x",pady=(6,8))
         self.color_buttons={}
         for name,label in (("primary","Primary"),("secondary","Accent"),("background","Background")):
@@ -136,7 +149,7 @@ class Studio:
         self.connect_btn=ttk.Button(actions,text="Connect LCD",style="Primary.TButton",command=self.connect)
         self.connect_btn.pack(side="left",expand=True,fill="x",padx=(0,5))
         self.stop_btn=ttk.Button(actions,text="Stop",command=self.stop_output,state="disabled");self.stop_btn.pack(side="left")
-        self.status=self.label(self.root,"Ready â€” local preview only",10,MUTED,bg=BG,anchor="w",wraplength=1060)
+        self.status=self.label(self.root,"Ready — local preview only",10,MUTED,bg=BG,anchor="w",wraplength=1060)
         self.status.pack(fill="x",padx=24,pady=12)
 
     def field(self,parent,name,widget):
@@ -166,11 +179,16 @@ class Studio:
             v=var.get()
             if name in ("rotation","fps","brightness","font_size"):v=round(float(v))
             if name=="title":v=str(v)[:60]
+            if name in ("cpu_label","gpu_label","ram_label"):v=str(v)[:36]
             setattr(self.theme,name,v)
         self.theme.mode=self.mode.get()
 
     def select_mode(self,name):
         self.theme.mode=name;self.mode.set(name)
+        if name=="Gauges":
+            self.gauge_fields.pack(fill="x",before=self.color_row)
+        else:
+            self.gauge_fields.pack_forget()
         for n,button in self.mode_buttons.items():
             button.configure(style="Primary.TButton" if n==name else "TButton")
 
@@ -230,7 +248,7 @@ class Studio:
         if self.last_render is None:return
         path=filedialog.asksaveasfilename(defaultextension=".png",filetypes=[("PNG image","*.png")])
         if path:
-            try:self.last_render.save(path);self.status.configure(text="Exported: "+Path(path).name)
+            try:self.last_render.rotate(self.theme.rotation,expand=True).save(path);self.status.configure(text="Exported: "+Path(path).name)
             except Exception as exc:messagebox.showerror("Export",str(exc),parent=self.root)
 
     def connect(self):
@@ -239,7 +257,7 @@ class Studio:
         self.output=Output(ROOT,self.key.get())
         self.connect_btn.configure(state="disabled")
         self.stop_btn.configure(state="normal")
-        self.conn_label.configure(text="â—  CONNECTING",fg="#f4c66d")
+        self.conn_label.configure(text="●  CONNECTING",fg="#f4c66d")
 
     def stop_output(self):
         if self.output:
@@ -252,10 +270,10 @@ class Studio:
             while not self.output.events.empty():
                 state,msg=self.output.events.get_nowait()
                 self.status.configure(text=msg)
-                if state=="connected":self.conn_label.configure(text="â—  LCD CONNECTED",fg="#57eac0")
-                if state=="error":self.conn_label.configure(text="â—  LCD ERROR",fg="#ff817b")
+                if state=="connected":self.conn_label.configure(text="●  LCD CONNECTED",fg="#57eac0")
+                if state=="error":self.conn_label.configure(text="●  LCD ERROR",fg="#ff817b")
                 if state=="stopped":
-                    self.conn_label.configure(text="â—  PREVIEW",fg=ACC)
+                    self.conn_label.configure(text="●  PREVIEW",fg=ACC)
                     self.connect_btn.configure(state="normal")
                     self.stop_btn.configure(state="disabled")
             if not self.output.thread.is_alive():self.output=None
@@ -271,14 +289,29 @@ class Studio:
             state=self.audio.status()
             self.audio_label.configure(text=state.get("error") or ("Playback: "+str(state.get("source") or "connecting") if state["active"] else "Audio capture is off"))
             size=(self.output.size if self.output and self.output.size else (self.theme.width,self.theme.height))
-            self.res_text.configure(text=f"{size[0]} Ã— {size[1]}")
+            self.res_text.configure(text=f"{size[0]} × {size[1]}")
             now=time.monotonic()
             if now-self.frame_time >= 1/max(1,self.theme.fps):
                 media_frame=self.media.frame() if self.media and self.theme.mode=="Media" else None
-                self.last_render=render(self.theme,samples,level,self.metrics.snapshot(),media_frame,size)
+                selection=self.theme.cpu_temp_source or AUTO_CPU
+                candidates=self.metrics.temperature_sources()
+                options=[AUTO_CPU]+list(candidates)
+                if selection not in options:options.append(selection)
+                if tuple(self.cpu_source_box["values"])!=tuple(options):
+                    self.cpu_source_box.configure(values=options)
+                valid_count=sum(1 for x in candidates.values() if x.get("value") is not None)
+                selected=candidates.get(selection,{}).get("value")
+                if selection!=AUTO_CPU:
+                    detail=f"Selected: {selected:.0f}°C" if selected is not None else "Selected: unavailable"
+                else:
+                    detail="Automatic CPU package/die selection"
+                self.cpu_source_status.configure(text=f"{detail} · {valid_count}/{len(candidates)} readable")
+                metrics=self.metrics.snapshot(selection)
+                self.sensor_label.configure(text=self.metrics.status(selection))
+                self.last_render=render(self.theme,samples,level,metrics,media_frame,size)
                 if self.output and self.output.size:self.output.offer(self.last_render)
                 max_w=max(1,self.preview.winfo_width()-24);max_h=max(1,self.preview.winfo_height()-24)
-                display=self.last_render.rotate(self.theme.rotation, expand=True);display.thumbnail((max_w,max_h),Image.Resampling.LANCZOS)
+                display=self.last_render.rotate(self.theme.rotation,expand=True);display.thumbnail((max_w,max_h),Image.Resampling.LANCZOS)
                 # Scale a small panel for a usable, pixel-accurate aspect preview.
                 factor=min(max_w/display.width,max_h/display.height)
                 if factor>1:display=display.resize((round(display.width*factor),round(display.height*factor)),Image.Resampling.NEAREST)
@@ -296,5 +329,3 @@ class Studio:
 
 def main():
     root=tk.Tk();Studio(root);root.mainloop()
-
-

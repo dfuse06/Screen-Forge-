@@ -1,0 +1,18 @@
+{
+  "title": "D F U S E",
+  "mode": "Gauges",
+  "primary": "#b46cff",
+  "secondary": "#4bc6ff",
+  "background": "#0b0a12",
+  "brightness": 100,
+  "fps": 10,
+  "rotation": 180,
+  "width": 1280,
+  "height": 480,
+  "font_size": 18,
+  "show_title": true,
+  "show_stats": false,
+  "cpu_label": "RYZEN 9 9900X",
+  "gpu_label": "RX 9070 XT",
+  "ram_label": "32 GB DDR5"
+}

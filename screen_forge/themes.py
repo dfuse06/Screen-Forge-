@@ -8,7 +8,7 @@ import time
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageEnhance
 
-MODES = ("Wave", "Spectrum", "Pulse", "Dashboard", "Clock", "Media", "Solid")
+MODES = ("Wave", "Spectrum", "Pulse", "Dashboard", "Gauges", "Clock", "Media", "Solid")
 COLORS = ("#b46cff", "#4bc6ff", "#ff6f91", "#57eac0")
 @dataclass
 class Theme:
@@ -28,6 +28,10 @@ class Theme:
     show_stats: bool = False
     media: str = ""
     fit: str = "cover"
+    cpu_temp_source: str = "Auto (Tctl/Tdie preferred)"
+    cpu_label: str = "CPU"
+    gpu_label: str = "GPU"
+    ram_label: str = "MEMORY"
 
     @classmethod
     def load(cls, path):
@@ -41,6 +45,9 @@ class Theme:
         if not 64 <= t.width <= 1920 or not 64 <= t.height <= 1280 or not 1 <= t.fps <= 15 or not 0 <= t.brightness <= 100 or not .25 <= t.sensitivity <= 8 or not 8 <= t.font_size <= 60:
             raise ValueError("Invalid theme dimensions or settings")
         t.title = str(t.title)[:60]
+        t.cpu_temp_source = str(t.cpu_temp_source)[:256]
+        for name in ("cpu_label","gpu_label","ram_label"):
+            setattr(t,name,str(getattr(t,name))[:36])
         return t
 
     def save(self, path):
@@ -127,6 +134,75 @@ def _font(size, bold=False):
     return ImageFont.load_default()
 
 
+def _metric(m, key):
+    try:
+        value=float(m[key])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return value if math.isfinite(value) else None
+
+
+def _fit_font(draw, text, size, width, bold=False):
+    font=_font(size,bold)
+    while size>8 and draw.textlength(text,font=font)>width:
+        size-=max(1,size//12)
+        font=_font(size,bold)
+    return font
+
+
+def _gauges(img, theme, metrics, primary, bg):
+    """Usage fills the ring; CPU/GPU center shows measured temperature."""
+    w,h=img.size
+    d=ImageDraw.Draw(img)
+    vertical=h>w*1.2
+    title_h=h*.15 if theme.show_title else h*.045
+    bottom=h*.04
+    area=h-title_h-bottom
+    if theme.show_title:
+        title=theme.title[:60]
+        font=_fit_font(d,title,min(h*.10,theme.font_size*h/240*1.6),w*.9,True)
+        d.text((w/2,title_h*.53),title,font=font,fill="#f5f1ff",anchor="mm")
+    items=((theme.cpu_label or "CPU","cpu","cpu_temp"),
+           (theme.gpu_label or "GPU","gpu","gpu_temp"),
+           (theme.ram_label or "MEMORY","ram",None))
+    track=_mix(bg,(150,140,174),.23)
+    text="#f5f1ff"
+    muted="#bcb4cb"
+    for i,(label,usage_key,temp_key) in enumerate(items):
+        cell_w=w*.96 if vertical else w*.94/3
+        cell_h=area/3 if vertical else area
+        x=w/2 if vertical else w*.03+(i+.5)*cell_w
+        top=title_h+i*cell_h if vertical else title_h
+        diameter=min(cell_w*.77,cell_h*.67)
+        radius=diameter/2
+        y=top+cell_h*.50
+        stroke=max(2,round(diameter*.065))
+        box=(round(x-radius),round(y-radius),round(x+radius),round(y+radius))
+        d.ellipse(box,outline=track,width=stroke)
+        usage=_metric(metrics,usage_key)
+        if usage is not None and usage>0:
+            fraction=min(1,max(0,usage/100))
+            if fraction>=1:
+                d.ellipse(box,outline=primary,width=stroke)
+            else:
+                end=-90+360*fraction
+                d.arc(box,-90,end,fill=primary,width=stroke)
+                mid=radius-stroke/2+.5
+                for angle in (-90,end):
+                    a=math.radians(angle)
+                    px=x+mid*math.cos(a); py=y+mid*math.sin(a)
+                    r=stroke/2
+                    d.ellipse((px-r,py-r,px+r,py+r),fill=primary)
+        value=_metric(metrics,temp_key) if temp_key else usage
+        central="—" if value is None else f"{value:.0f}"+("°C" if temp_key else "%")
+        bottom_label="Usage —" if usage is None else f"{usage:.0f}% usage"
+        font=_fit_font(d,label.upper(),max(8,cell_h*.075),cell_w*.94)
+        d.text((x,top+cell_h*.075),label.upper(),font=font,fill=muted,anchor="mm")
+        font=_fit_font(d,central,max(8,diameter*.24),diameter*.78,True)
+        d.text((x,y),central,font=font,fill=text if value is not None else muted,anchor="mm")
+        font=_fit_font(d,bottom_label,max(8,cell_h*.075),cell_w*.92)
+        d.text((x,top+cell_h*.93),bottom_label,font=font,fill=muted,anchor="mm")
+
 def render(theme, samples=(), level=0, metrics=None, media=None, size=None, now=None):
     w,h=size or (theme.width,theme.height)
     # Work in native oriented content geometry, then rotate to the physical panel.
@@ -172,6 +248,8 @@ def render(theme, samples=(), level=0, metrics=None, media=None, size=None, now=
                 r=min(cw,ch)*(.15+.07*level+j*.043+float(wave[i%len(wave)])*.03)
                 points.append((cw/2+math.cos(a)*r,ch*.52+math.sin(a)*r))
             d.line(points,fill=_mix(p,q,j/2),width=max(1,round(scale*2)))
+    elif theme.mode=="Gauges":
+        _gauges(img,theme,metrics or {},p,bg)
     elif theme.mode=="Dashboard":
         m=metrics or {}
         items=[("CPU LOAD",m.get("cpu")),("GPU LOAD",m.get("gpu")),
@@ -191,9 +269,9 @@ def render(theme, samples=(), level=0, metrics=None, media=None, size=None, now=
         d.text((cw/2,ch*.66),time.strftime("%a, %b %d",now),font=_font(15*scale),fill="#ddd2ef",anchor="mm")
     elif theme.mode=="Solid":
         d.rectangle((0,0,cw,ch),fill=p)
-    if theme.show_title:
+    if theme.show_title and theme.mode!="Gauges":
         d.text((cw/2,ch*.09),theme.title[:60],font=_font(theme.font_size*scale,True),fill="#f5f1ff",anchor="mm")
-    if theme.show_stats and theme.mode!="Dashboard":
+    if theme.show_stats and theme.mode not in ("Dashboard","Gauges"):
         m=metrics or {}
         info="   ".join(f"{n} {m[k]:.0f}%" if m.get(k) is not None else f"{n} —" for n,k in (("CPU","cpu"),("GPU","gpu"),("RAM","ram")))
         d.text((cw/2,ch*.91),info,font=_font(10*scale),fill="#e4dbef",anchor="mm")
