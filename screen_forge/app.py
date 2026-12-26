@@ -9,6 +9,13 @@ from .themes import Theme, Media, render, MODES
 from .audio import MusicMonitor
 from .monitor import Metrics, AUTO_CPU
 from .device import Output
+from .layers import LayerMedia,preset
+from .layer_editor import LayerEditor
+from .factory import create_factory, set_wallpaper, recolor
+from .gallery import Gallery
+from .font_picker import FontPicker
+from .fonts import name_display
+from .window_style import style_native
 
 ROOT=Path(__file__).resolve().parents[1]
 BG="#101019"; PANEL="#191925"; BORDER="#2f2d40"; TEXT="#f3effa"; MUTED="#aca6be"; ACC="#b46cff"
@@ -20,8 +27,11 @@ class Studio:
         root.geometry("1120x760")
         root.minsize(900,660)
         root.configure(bg=BG)
+        style_native(root)
         self.theme=Theme()
         self.media=None
+        self.layer_media=LayerMedia()
+        self.preview_geometry=None
         self.output=None
         self.audio=MusicMonitor()
         self.metrics=Metrics()
@@ -70,8 +80,9 @@ class Studio:
         self.mode_buttons={}
         for name in MODES:
             btn=ttk.Button(nav,text=name,command=lambda n=name:self.select_mode(n))
-            btn.pack(fill="x",padx=10,pady=2);self.mode_buttons[name]=btn
-        ttk.Separator(nav).pack(fill="x",padx=12,pady=16)
+            btn.pack(fill="x",padx=10,pady=1);self.mode_buttons[name]=btn
+        ttk.Button(nav,text="Color Forge cards",command=self.open_card_preset).pack(fill="x",padx=10,pady=2)
+        ttk.Separator(nav).pack(fill="x",padx=12,pady=8)
         self.label(nav,"THEMES",10,MUTED,True).pack(anchor="w",padx=14,pady=(0,8))
         ttk.Button(nav,text="Open theme",command=self.load_theme).pack(fill="x",padx=10,pady=3)
         ttk.Button(nav,text="Save theme",command=self.save_theme).pack(fill="x",padx=10,pady=3)
@@ -81,15 +92,19 @@ class Studio:
         top=tk.Frame(center,bg=PANEL);top.pack(fill="x",padx=16,pady=14)
         self.label(top,"Live canvas",13,TEXT,True).pack(side="left")
         self.res_text=self.label(top,"320 × 240",10,MUTED);self.res_text.pack(side="right")
+        ttk.Button(top,text="Theme gallery",style="Primary.TButton",command=lambda:Gallery(self)).pack(side="right",padx=10)
         surround=tk.Frame(center,bg="#0c0b13");surround.pack(fill="both",expand=True,padx=16,pady=(0,12))
         self.preview=tk.Canvas(surround,bg="#0c0b13",highlightthickness=0)
         self.preview.pack(fill="both",expand=True,padx=8,pady=8)
+        self.show_outline=tk.BooleanVar(value=False)
         self.preview_item=self.preview.create_image(0,0,anchor="center")
+        self.selection_box=self.preview.create_rectangle(0,0,0,0,outline=ACC,width=1,dash=(4,3),state="hidden")
         self.sensor_label=self.label(center,"Waiting for sensors...",9,MUTED)
         self.sensor_label.pack(anchor="w",padx=16,pady=(0,4))
         self.audio_label=self.label(center,"Audio capture is off",10,MUTED);self.audio_label.pack(anchor="w",padx=16,pady=(0,8))
         self.audio_btn=ttk.Button(center,text="Enable playback audio",command=self.toggle_audio)
-        self.audio_btn.pack(anchor="w",padx=16,pady=(0,14))
+        self.audio_btn.pack(anchor="w",padx=16,pady=(0,6))
+        ttk.Checkbutton(center,text="Show layer editing outline",variable=self.show_outline).pack(anchor="w",padx=16,pady=(0,10))
 
         right=tk.Frame(body,bg=PANEL,width=300,highlightbackground=BORDER,highlightthickness=1);right.pack(side="right",fill="y");right.pack_propagate(False)
         settings_canvas=tk.Canvas(right,bg=PANEL,highlightthickness=0)
@@ -102,7 +117,13 @@ class Studio:
         controls.bind("<Configure>",lambda e:settings_canvas.configure(scrollregion=settings_canvas.bbox("all")))
         settings_canvas.bind("<Configure>",lambda e:settings_canvas.itemconfigure(controls_window,width=e.width))
         settings_canvas.bind("<MouseWheel>",lambda e:settings_canvas.yview_scroll(-int(e.delta/120),"units"))
-        self.label(controls,"Theme settings",13,TEXT,True).pack(anchor="w",pady=(0,8))
+        self.layer_editor=LayerEditor(self,controls)
+        self.label(controls,"Theme font",10,MUTED,True).pack(anchor="w")
+        self.theme_font_label=self.label(controls,"Default (system)",9,MUTED,wraplength=250,justify="left")
+        self.theme_font_label.pack(anchor="w",pady=(1,3))
+        ttk.Button(controls,text="Choose theme font",command=self.choose_theme_font).pack(fill="x",pady=(0,9))
+        self.settings_title=self.label(controls,"Theme settings",13,TEXT,True)
+        self.settings_title.pack(anchor="w",pady=(0,8))
         self.vars["title"]=tk.StringVar()
         self.field(controls,"Display text",ttk.Entry(controls,textvariable=self.vars["title"]))
         self.gauge_fields=tk.Frame(controls,bg=PANEL)
@@ -138,6 +159,7 @@ class Studio:
             self.vars[name]=tk.BooleanVar()
             ttk.Checkbutton(row,text=label,variable=self.vars[name]).pack(side="left",padx=(0,7))
         ttk.Button(controls,text="Choose image / GIF / video",command=self.pick_media).pack(fill="x",pady=(5,3))
+        ttk.Button(controls,text="Set custom theme wallpaper",command=self.pick_wallpaper).pack(fill="x",pady=(3,3))
         self.media_label=self.label(controls,"No media selected",9,MUTED,wraplength=255,justify="left");self.media_label.pack(anchor="w")
         self.vars["fit"]=tk.StringVar()
         ttk.Combobox(controls,textvariable=self.vars["fit"],values=("cover","contain"),state="readonly").pack(fill="x",pady=(2,8))
@@ -173,18 +195,33 @@ class Studio:
         for name,b in self.color_buttons.items():
             b.configure(bg=getattr(self.theme,name),activebackground=getattr(self.theme,name))
         self.media_label.configure(text=Path(self.theme.media).name if self.theme.media else "No media selected")
+        self.theme_font_label.configure(text=name_display(self.theme.font_name,self.theme.font_file))
 
     def sync_to_theme(self):
         for name,var in self.vars.items():
             v=var.get()
             if name in ("rotation","fps","brightness","font_size"):v=round(float(v))
-            if name=="title":v=str(v)[:60]
+            if name=="title":
+                v=str(v)[:60]
+                old=self.theme.title
+                if old!=v and self.theme.mode=="Custom":
+                    # Update the template title, but respect separately edited text layers.
+                    for l in self.theme.layers:
+                        if l["kind"]=="Text" and l["label"] in (old,old+" / COLOR FORGE"):
+                            l["label"]=v+(" / COLOR FORGE" if l["label"].endswith(" / COLOR FORGE") else "")
+                    self.layer_editor.refresh()
             if name in ("cpu_label","gpu_label","ram_label"):v=str(v)[:36]
             setattr(self.theme,name,v)
         self.theme.mode=self.mode.get()
 
     def select_mode(self,name):
         self.theme.mode=name;self.mode.set(name)
+        if name=="Custom":
+            self.layer_editor.frame.pack(fill="x",pady=(0,10),before=self.settings_title)
+            self.layer_editor.refresh(0 if self.layer_editor.index<0 else None)
+        else:
+            self.layer_editor.frame.pack_forget()
+            self.layer_media.close()
         if name=="Gauges":
             self.gauge_fields.pack(fill="x",before=self.color_row)
         else:
@@ -192,10 +229,53 @@ class Studio:
         for n,button in self.mode_buttons.items():
             button.configure(style="Primary.TButton" if n==name else "TButton")
 
+    def open_card_preset(self):
+        if self.theme.layers and not messagebox.askyesno("Color Forge cards","Replace the current custom layout with Color Forge cards? Save your current theme first if needed.",parent=self.root):return
+        self.theme.layers=preset("Color Forge cards")
+        self.theme.width,self.theme.height=1280,480
+        self.select_mode("Custom")
+        self.layer_editor.refresh(1)
+
+    def apply_factory(self,name):
+        if self.theme.layers and not messagebox.askyesno("Theme gallery","Replace this custom layout? Save it first if you want to keep it.",parent=self.root):return False
+        self.sync_to_theme()
+        self.theme=create_factory(name,self.theme)
+        self.theme.width,self.theme.height=(self.output.size if self.output and self.output.size else (1280,480))
+        if self.media:self.media.close();self.media=None
+        self.layer_media.close()
+        self.layer_editor.index=-1
+        self.sync_from_theme()
+        self.layer_editor.refresh(-1)
+        self.status.configure(text="Factory theme: "+name)
+        return True
+
+    def pick_wallpaper(self):
+        if self.theme.mode!="Custom":
+            messagebox.showinfo("Wallpaper","Choose a factory theme or Custom canvas first.",parent=self.root);return
+        path=filedialog.askopenfilename(parent=self.root,filetypes=[("Media","*.png *.jpg *.jpeg *.webp *.bmp *.gif *.mp4 *.mkv *.mov *.webm *.avi")])
+        if path:
+            try:
+                set_wallpaper(self.theme,path)
+                self.layer_media.close();self.layer_editor.refresh(0)
+                self.status.configure(text="Wallpaper: "+Path(path).name)
+            except Exception as exc:messagebox.showerror("Wallpaper",str(exc),parent=self.root)
+
+    def choose_theme_font(self):
+        FontPicker(self.root,self.set_theme_font,self.theme.font_name,self.theme.font_file)
+
+    def set_theme_font(self,name,path):
+        self.theme.font_name=name;self.theme.font_file=path
+        self.theme_font_label.configure(text=name_display(name,path))
+        if self.theme.mode=="Custom":self.layer_editor.refresh()
+        self.status.configure(text="Theme font: "+name_display(name,path))
+
     def choose_color(self,name):
         _,color=colorchooser.askcolor(color=getattr(self.theme,name),parent=self.root)
         if color:
+            old=getattr(self.theme,name)
             setattr(self.theme,name,color)
+            if name in ("primary","secondary") and self.theme.mode=="Custom":
+                recolor(self.theme,old,color);self.layer_editor.refresh()
             self.color_buttons[name].configure(bg=color,activebackground=color)
 
     def toggle_audio(self):
@@ -227,16 +307,21 @@ class Studio:
 
     def load_theme(self):
         path=filedialog.askopenfilename(filetypes=[("Screen Forge theme","*.json")])
-        if path:
-            try:
-                t=Theme.load(path)
-                if t.media and t.mode=="Media":self.open_media(t.media)
-                else:
-                    if self.media:self.media.close()
-                    self.media=None
-                self.theme=t;self.sync_from_theme()
-                self.status.configure(text="Theme loaded: "+Path(path).name)
-            except Exception as exc:messagebox.showerror("Theme",str(exc),parent=self.root)
+        if path:self.load_theme_path(path)
+
+    def load_theme_path(self,path):
+        try:
+            t=Theme.load(path)
+            if t.media and t.mode=="Media":self.open_media(t.media)
+            else:
+                if self.media:self.media.close()
+                self.media=None
+            self.layer_media.close()
+            self.theme=t;self.sync_from_theme()
+            self.status.configure(text="Theme loaded: "+Path(path).name)
+            return True
+        except Exception as exc:
+            messagebox.showerror("Theme",str(exc),parent=self.root);return False
 
     def save_theme(self):
         path=filedialog.asksaveasfilename(defaultextension=".json",filetypes=[("Screen Forge theme","*.json")])
@@ -281,6 +366,7 @@ class Studio:
             if self.output is None:
                 self.audio.close();self.metrics.close()
                 if self.media:self.media.close()
+                self.layer_media.close()
                 self.root.destroy();return
             self.root.after(50,self.tick);return
         try:
@@ -308,16 +394,24 @@ class Studio:
                 self.cpu_source_status.configure(text=f"{detail} · {valid_count}/{len(candidates)} readable")
                 metrics=self.metrics.snapshot(selection)
                 self.sensor_label.configure(text=self.metrics.status(selection))
-                self.last_render=render(self.theme,samples,level,metrics,media_frame,size)
+                layer_frames=self.layer_media.frames(self.theme.layers) if self.theme.mode=="Custom" else None
+                self.last_render=render(self.theme,samples,level,metrics,media_frame,size,layer_frames=layer_frames,animation_time=now)
                 if self.output and self.output.size:self.output.offer(self.last_render)
                 max_w=max(1,self.preview.winfo_width()-24);max_h=max(1,self.preview.winfo_height()-24)
                 display=self.last_render.rotate(self.theme.rotation,expand=True);display.thumbnail((max_w,max_h),Image.Resampling.LANCZOS)
                 # Scale a small panel for a usable, pixel-accurate aspect preview.
                 factor=min(max_w/display.width,max_h/display.height)
                 if factor>1:display=display.resize((round(display.width*factor),round(display.height*factor)),Image.Resampling.NEAREST)
+                self.preview_geometry=((self.preview.winfo_width()-display.width)/2,(self.preview.winfo_height()-display.height)/2,display.width,display.height)
                 self.photo=ImageTk.PhotoImage(display)
                 self.preview.coords(self.preview_item,self.preview.winfo_width()/2,self.preview.winfo_height()/2)
                 self.preview.itemconfigure(self.preview_item,image=self.photo)
+                chosen=self.layer_editor.current() if self.theme.mode=="Custom" else None
+                if chosen and chosen["visible"] and (self.show_outline.get() or self.layer_editor.drag is not None):
+                    px,py,pw,ph=self.preview_geometry
+                    self.preview.coords(self.selection_box,px+pw*chosen["x"]/100,py+ph*chosen["y"]/100,px+pw*(chosen["x"]+chosen["w"])/100,py+ph*(chosen["y"]+chosen["h"])/100)
+                    self.preview.itemconfigure(self.selection_box,state="normal")
+                else:self.preview.itemconfigure(self.selection_box,state="hidden")
                 self.frame_time=now;self.last_error=""
         except Exception as exc:
             if self.last_error!=str(exc):self.last_error=str(exc);self.status.configure(text="Preview error: "+str(exc))
@@ -329,3 +423,4 @@ class Studio:
 
 def main():
     root=tk.Tk();Studio(root);root.mainloop()
+

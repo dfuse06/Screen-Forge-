@@ -1,5 +1,5 @@
 """Theme persistence, original audio-reactive rendering, optional media."""
-from dataclasses import dataclass, asdict, fields
+from dataclasses import dataclass, asdict, fields, field
 from functools import lru_cache
 import json
 import math
@@ -8,7 +8,10 @@ import time
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageEnhance
 
-MODES = ("Wave", "Spectrum", "Pulse", "Dashboard", "Gauges", "Clock", "Media", "Solid")
+from .layers import validate_layers, render_layers
+from .fonts import font_path, load_font
+
+MODES = ("Wave", "Spectrum", "Pulse", "Dashboard", "Gauges", "Clock", "Media", "Solid", "Custom")
 COLORS = ("#b46cff", "#4bc6ff", "#ff6f91", "#57eac0")
 @dataclass
 class Theme:
@@ -24,6 +27,8 @@ class Theme:
     width: int = 320
     height: int = 240
     font_size: int = 16
+    font_file: str = ""
+    font_name: str = ""
     show_title: bool = True
     show_stats: bool = False
     media: str = ""
@@ -32,6 +37,7 @@ class Theme:
     cpu_label: str = "CPU"
     gpu_label: str = "GPU"
     ram_label: str = "MEMORY"
+    layers: list = field(default_factory=list)
 
     @classmethod
     def load(cls, path):
@@ -45,9 +51,16 @@ class Theme:
         if not 64 <= t.width <= 1920 or not 64 <= t.height <= 1280 or not 1 <= t.fps <= 15 or not 0 <= t.brightness <= 100 or not .25 <= t.sensitivity <= 8 or not 8 <= t.font_size <= 60:
             raise ValueError("Invalid theme dimensions or settings")
         t.title = str(t.title)[:60]
+        t.font_file=font_path(t.font_file,Path(path).parent)
+        t.font_name=str(t.font_name)[:160]
         t.cpu_temp_source = str(t.cpu_temp_source)[:256]
         for name in ("cpu_label","gpu_label","ram_label"):
             setattr(t,name,str(getattr(t,name))[:36])
+        t.layers=validate_layers(t.layers)
+        for layer in t.layers:
+            layer["font_file"]=font_path(layer["font_file"],Path(path).parent)
+            if layer["path"] and not Path(layer["path"]).is_absolute():
+                layer["path"]=str((Path(path).parent/layer["path"]).resolve())
         return t
 
     def save(self, path):
@@ -122,7 +135,9 @@ def _mix(a,b,f):
 
 
 @lru_cache(maxsize=128)
-def _font(size, bold=False):
+def _font(size, bold=False, font_file=""):
+    custom=load_font(font_file,max(8,int(size)))
+    if custom is not None:return custom
     import os
     base=Path(os.environ.get("WINDIR","C:/Windows"))/"Fonts"
     names=[base/("segoeuib.ttf" if bold else "segoeui.ttf"),
@@ -142,11 +157,11 @@ def _metric(m, key):
     return value if math.isfinite(value) else None
 
 
-def _fit_font(draw, text, size, width, bold=False):
-    font=_font(size,bold)
+def _fit_font(draw, text, size, width, bold=False, font_file=""):
+    font=_font(size,bold,font_file)
     while size>8 and draw.textlength(text,font=font)>width:
         size-=max(1,size//12)
-        font=_font(size,bold)
+        font=_font(size,bold,font_file)
     return font
 
 
@@ -160,7 +175,7 @@ def _gauges(img, theme, metrics, primary, bg):
     area=h-title_h-bottom
     if theme.show_title:
         title=theme.title[:60]
-        font=_fit_font(d,title,min(h*.10,theme.font_size*h/240*1.6),w*.9,True)
+        font=_fit_font(d,title,min(h*.10,theme.font_size*h/240*1.6),w*.9,True,theme.font_file)
         d.text((w/2,title_h*.53),title,font=font,fill="#f5f1ff",anchor="mm")
     items=((theme.cpu_label or "CPU","cpu","cpu_temp"),
            (theme.gpu_label or "GPU","gpu","gpu_temp"),
@@ -196,14 +211,14 @@ def _gauges(img, theme, metrics, primary, bg):
         value=_metric(metrics,temp_key) if temp_key else usage
         central="—" if value is None else f"{value:.0f}"+("°C" if temp_key else "%")
         bottom_label="Usage —" if usage is None else f"{usage:.0f}% usage"
-        font=_fit_font(d,label.upper(),max(8,cell_h*.075),cell_w*.94)
+        font=_fit_font(d,label.upper(),max(8,cell_h*.075),cell_w*.94,font_file=theme.font_file)
         d.text((x,top+cell_h*.075),label.upper(),font=font,fill=muted,anchor="mm")
-        font=_fit_font(d,central,max(8,diameter*.24),diameter*.78,True)
+        font=_fit_font(d,central,max(8,diameter*.24),diameter*.78,True,theme.font_file)
         d.text((x,y),central,font=font,fill=text if value is not None else muted,anchor="mm")
-        font=_fit_font(d,bottom_label,max(8,cell_h*.075),cell_w*.92)
+        font=_fit_font(d,bottom_label,max(8,cell_h*.075),cell_w*.92,font_file=theme.font_file)
         d.text((x,top+cell_h*.93),bottom_label,font=font,fill=muted,anchor="mm")
 
-def render(theme, samples=(), level=0, metrics=None, media=None, size=None, now=None):
+def render(theme, samples=(), level=0, metrics=None, media=None, size=None, now=None, *, layer_frames=None, animation_time=None):
     w,h=size or (theme.width,theme.height)
     # Work in native oriented content geometry, then rotate to the physical panel.
     rotated = theme.rotation in (90,270)
@@ -217,7 +232,10 @@ def render(theme, samples=(), level=0, metrics=None, media=None, size=None, now=
     wave=np.nan_to_num(wave,nan=0,posinf=0,neginf=0)
     wave=np.clip(wave*theme.sensitivity,-1,1)
     level=max(0,min(1,level*theme.sensitivity))
-    if media is not None and theme.mode=="Media":
+    if theme.mode=="Custom":
+        img=render_layers(img,theme.layers,wave,level,metrics or {},layer_frames,animation_time,font_file=theme.font_file)
+        d=ImageDraw.Draw(img)
+    elif media is not None and theme.mode=="Media":
         if theme.fit=="cover":
             img=ImageOps.fit(media.convert("RGB"),(cw,ch),method=Image.Resampling.LANCZOS)
         else:
@@ -257,26 +275,27 @@ def render(theme, samples=(), level=0, metrics=None, media=None, size=None, now=
                ("GPU TEMP",m.get("gpu_temp"))]
         for i,(name,value) in enumerate(items):
             y=ch*(.22+i*.135)
-            d.text((cw*.08,y),name,font=_font(11*scale),fill="#c8bed7",anchor="lm")
+            d.text((cw*.08,y),name,font=_font(11*scale,font_file=theme.font_file),fill="#c8bed7",anchor="lm")
             suffix="°C" if name.endswith("TEMP") else "%"
             val="—" if value is None else f"{value:.0f}{suffix}"
-            d.text((cw*.92,y),val,font=_font(19*scale,True),fill=p if value is not None else "#827a91",anchor="rm")
+            d.text((cw*.92,y),val,font=_font(19*scale,True,theme.font_file),fill=p if value is not None else "#827a91",anchor="rm")
             if value is not None:
                 d.line((cw*.08,y+ch*.046,cw*(.08+.84*min(100,max(0,value))/100),y+ch*.046),fill=q,width=max(1,round(scale*2)))
     elif theme.mode=="Clock":
         now=now or time.localtime()
-        d.text((cw/2,ch*.45),time.strftime("%I:%M",now),font=_font(48*scale,True),fill=p,anchor="mm")
-        d.text((cw/2,ch*.66),time.strftime("%a, %b %d",now),font=_font(15*scale),fill="#ddd2ef",anchor="mm")
+        d.text((cw/2,ch*.45),time.strftime("%I:%M",now),font=_font(48*scale,True,theme.font_file),fill=p,anchor="mm")
+        d.text((cw/2,ch*.66),time.strftime("%a, %b %d",now),font=_font(15*scale,font_file=theme.font_file),fill="#ddd2ef",anchor="mm")
     elif theme.mode=="Solid":
         d.rectangle((0,0,cw,ch),fill=p)
-    if theme.show_title and theme.mode!="Gauges":
-        d.text((cw/2,ch*.09),theme.title[:60],font=_font(theme.font_size*scale,True),fill="#f5f1ff",anchor="mm")
-    if theme.show_stats and theme.mode not in ("Dashboard","Gauges"):
+    if theme.show_title and theme.mode not in ("Gauges","Custom"):
+        d.text((cw/2,ch*.09),theme.title[:60],font=_fit_font(d,theme.title[:60],theme.font_size*scale,cw*.92,True,theme.font_file),fill="#f5f1ff",anchor="mm")
+    if theme.show_stats and theme.mode not in ("Dashboard","Gauges","Custom"):
         m=metrics or {}
         info="   ".join(f"{n} {m[k]:.0f}%" if m.get(k) is not None else f"{n} —" for n,k in (("CPU","cpu"),("GPU","gpu"),("RAM","ram")))
-        d.text((cw/2,ch*.91),info,font=_font(10*scale),fill="#e4dbef",anchor="mm")
+        d.text((cw/2,ch*.91),info,font=_fit_font(d,info,10*scale,cw*.92,font_file=theme.font_file),fill="#e4dbef",anchor="mm")
     if theme.rotation:
         img=img.rotate(-theme.rotation,expand=True)
     if theme.brightness!=100:
         img=ImageEnhance.Brightness(img).enhance(theme.brightness/100)
     return img
+
