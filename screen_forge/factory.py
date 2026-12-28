@@ -4,6 +4,7 @@ from pathlib import Path
 import os
 from .themes import Theme
 from .layers import new_layer, preset, MAX_LAYERS
+from .wallpaper import bundled_wallpaper
 
 @dataclass(frozen=True)
 class FactoryPreset:
@@ -14,6 +15,14 @@ class FactoryPreset:
     background: str
 
 ASSET_DIR=Path(__file__).resolve().parent/"assets"
+ARTWORK = {
+    "Neon R34": ("neon-r34.webp", "#409cff", "#d76aff", 34, 50),
+    "Silver Skyline": ("silver-skyline.webp", "#34d8ff", "#d88cff", 31, 50),
+    "Aurora Lake": ("aurora-lake.webp", "#42e6ce", "#60baff", 35, 45),
+    "Neon Rain Coupe": ("neon-rain-coupe.webp", "#38dfff", "#e36cff", 43, 50),
+    "Crimson Engine Core": ("crimson-core.webp", "#ff463d", "#ffae47", 27, 50),
+}
+
 FACTORY = (
     FactoryPreset("Performance Rings", "CPU and GPU temperatures, live utilization rings and memory.", "#b46cff", "#4bc6ff", "#080a13"),
     FactoryPreset("Neon Spectrum", "Playback-driven spectrum and waveform with a gradient accent.", "#b46cff", "#4bc6ff", "#070a17"),
@@ -24,6 +33,8 @@ FACTORY = (
     FactoryPreset("Minimal Clock", "Large clock, date and live hardware readouts.", "#f2f5ff", "#6dd5ff", "#090d14"),
     FactoryPreset("Ice Dashboard", "Clean hardware cards with cool cyan accents and audio response.", "#67e8f9", "#a5b4fc", "#07141f"),
     FactoryPreset("Crimson Pulse", "Music-reactive wave and temperature readouts in red and amber.", "#ff466f", "#ffb347", "#18080e"),
+    *(FactoryPreset(name, "Bundled artwork with adaptive framing and live hardware cards.",
+                    data[1], data[2], "#080a13") for name,data in ARTWORK.items()),
 )
 
 def create_factory(name, current=None):
@@ -41,7 +52,20 @@ def create_factory(name, current=None):
         return [metric("cpu_temp",source.cpu_label,3,y,30,h,p),metric("gpu_temp",source.gpu_label,35,y,30,h,q),metric("ram",source.ram_label,67,y,30,h,p)]
     def accent(y=96):
         return layer("RGB strip",q,x=4,y=y,w=92,h=2,effect="Gradient",audio=True,label="Audio accent")
-    if name=="Performance Rings":
+    if name in ARTWORK:
+        filename,_,_,fx,fy=ARTWORK[name]
+        t.layers=[
+            layer("Media",label="Wallpaper",x=0,y=0,w=100,h=100,fit="auto",
+                  path=bundled_wallpaper(filename),focus_x=fx,focus_y=fy),
+            layer("Text","#f5f1ff",label=title,x=68,y=5,w=28,h=14,layout_role="title"),
+            metric("cpu_temp",source.cpu_label,3,76,30,20,p),
+            metric("gpu_temp",source.gpu_label,35,76,30,20,q),
+            metric("ram",source.ram_label,67,76,30,20,p),
+            accent(97),
+        ]
+        for item,role in zip(t.layers[2:],("cpu","gpu","ram","accent")):
+            item["layout_role"]=role
+    elif name=="Performance Rings":
         t.layers=[heading(),layer("Gauge",p,label=source.cpu_label,x=2,y=17,w=31,h=76,metric="cpu_temp"),
                   layer("Gauge",q,label=source.gpu_label,x=34.5,y=17,w=31,h=76,metric="gpu_temp"),
                   layer("Gauge",p,label=source.ram_label,x=67,y=17,w=31,h=76,metric="ram"),accent()]
@@ -83,6 +107,9 @@ def set_wallpaper(theme,path):
     if theme.mode!="Custom":raise ValueError("Load a factory/custom theme first")
     bg=next((l for l in theme.layers if l["kind"]=="Media" and l["label"]=="Wallpaper"),None)
     if bg:
+        if bg["path"].startswith("asset://"):
+            bg["fit"]="cover"
+            bg["focus_x"]=bg["focus_y"]=50.
         bg["path"]=str(path);bg["visible"]=True
     else:
         if len(theme.layers)>=MAX_LAYERS:raise ValueError("Maximum number of layers reached")

@@ -4,7 +4,8 @@ import tkinter as tk
 from tkinter import ttk, filedialog, colorchooser, messagebox
 from .font_picker import FontPicker
 from .fonts import name_display
-from .layers import KINDS,EFFECTS,METRICS,DEVICES,FONTS,MAX_LAYERS,new_layer,validate_layer,preset
+from .wallpaper import FIT_MODES
+from .layers import KINDS,EFFECTS,METRICS,DEVICES,FONTS,MAX_LAYERS,new_layer,validate_layer,preset,responsive_layer
 
 
 class LayerEditor:
@@ -41,7 +42,9 @@ class LayerEditor:
         ttk.Button(self.props,text="Inherit theme font",command=self.reset_font).pack(fill="x",pady=2)
         self.color=tk.Button(self.props,text="Layer color",command=self.pick_color,relief="flat");self.color.pack(fill="x",pady=5)
         field("effect","Animation",EFFECTS);field("metric","Gauge source",METRICS);field("device","Card hardware",DEVICES);field("source","Card source label")
-        field("fit","Media fit",("contain","cover"))
+        field("fit","Media fit",FIT_MODES)
+        field("focus_x","Horizontal focus %")
+        field("focus_y","Vertical focus %")
         self.media_label=ttk.Label(self.props,text="",wraplength=240);self.media_label.pack(anchor="w")
         ttk.Button(self.props,text="Choose layer image / GIF / video",command=self.pick_file).pack(fill="x",pady=2)
         for name,label in (("audio","Audio reactive"),("visible","Visible")):
@@ -81,6 +84,7 @@ class LayerEditor:
         try:
             for name,v in self.vars.items():raw[name]=v.get()
             checked=validate_layer(raw)
+            if any(checked[k]!=l[k] for k in ("x","y","w","h")):checked["layout_role"]=""
             if checked!=l:l.update(checked)
         except (ValueError,TypeError,tk.TclError):return
         self.refresh()
@@ -149,7 +153,12 @@ class LayerEditor:
         x,y=p
         for i in range(len(self.layers)-1,-1,-1):
             l=self.layers[i]
-            if l["visible"] and l["x"]<=x<=l["x"]+l["w"] and l["y"]<=y<=l["y"]+l["h"]:
+            _,_,pw,ph=self.studio.preview_geometry
+            shown=responsive_layer(l,pw,ph)
+            if shown["visible"] and shown["x"]<=x<=shown["x"]+shown["w"] and shown["y"]<=y<=shown["y"]+shown["h"]:
+                if shown is not l:
+                    for k in ("x","y","w","h"):l[k]=shown[k]
+                    l["layout_role"]=""
                 self.refresh(i);self.drag=(x-l["x"],y-l["y"]);return
         self.deselect()
 

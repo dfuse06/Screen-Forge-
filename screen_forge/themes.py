@@ -48,7 +48,7 @@ class Theme:
         for c in (t.primary, t.secondary, t.background):
             if not isinstance(c,str) or len(c)!=7 or c[0]!="#" or any(x not in "0123456789abcdefABCDEF" for x in c[1:]):
                 raise ValueError("Invalid theme color")
-        if not 64 <= t.width <= 1920 or not 64 <= t.height <= 1280 or not 1 <= t.fps <= 15 or not 0 <= t.brightness <= 100 or not .25 <= t.sensitivity <= 8 or not 8 <= t.font_size <= 60:
+        if not 64 <= t.width <= 4096 or not 64 <= t.height <= 4096 or not 1 <= t.fps <= 15 or not 0 <= t.brightness <= 100 or not .25 <= t.sensitivity <= 8 or not 8 <= t.font_size <= 60:
             raise ValueError("Invalid theme dimensions or settings")
         t.title = str(t.title)[:60]
         t.font_file=font_path(t.font_file,Path(path).parent)
@@ -59,7 +59,7 @@ class Theme:
         t.layers=validate_layers(t.layers)
         for layer in t.layers:
             layer["font_file"]=font_path(layer["font_file"],Path(path).parent)
-            if layer["path"] and not Path(layer["path"]).is_absolute():
+            if layer["path"] and not layer["path"].startswith("asset://") and not Path(layer["path"]).is_absolute():
                 layer["path"]=str((Path(path).parent/layer["path"]).resolve())
         return t
 

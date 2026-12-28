@@ -8,6 +8,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageOps, ImageFont
 from functools import lru_cache
 from .fonts import font_path,load_font
+from .wallpaper import FIT_MODES, media_path, cached_fit_media
 import os
 
 KINDS = ("Text", "Gauge", "Wave", "Spectrum", "RGB strip", "Color Forge card", "Media", "Clock", "Solid", "Metric", "Backdrop", "Inline metric", "Temperature history", "Audio ribbon")
@@ -21,7 +22,7 @@ MAX_LAYERS = 24
 def new_layer(kind, color="#b46cff", **kwargs):
     layer = dict(kind=kind, label=kind, x=10., y=10., w=35., h=35.,
                  color=color, opacity=100., audio=False, effect="Static",
-                 metric="cpu_temp", device="Fans", source="", path="", fit="contain", visible=True)
+                 metric="cpu_temp", device="Fans", source="", path="", fit="contain", focus_x=50., focus_y=50., layout_role="", visible=True)
     layer.update(kwargs)
     return validate_layer(layer)
 
@@ -34,13 +35,15 @@ def validate_layer(raw):
                visible=bool(raw.get("visible",True)), effect=raw.get("effect","Static"),
                metric=raw.get("metric","cpu_temp"), device=raw.get("device","Fans"),
                source=str(raw.get("source",""))[:80], path=str(raw.get("path","")),
-               fit=raw.get("fit","contain"), font=raw.get("font","Default"), font_file=font_path(raw.get("font_file","")), font_name=str(raw.get("font_name",""))[:160])
+               fit=raw.get("fit","contain"), focus_x=raw.get("focus_x",50.), focus_y=raw.get("focus_y",50.), layout_role=raw.get("layout_role",""), font=raw.get("font","Default"), font_file=font_path(raw.get("font_file","")), font_name=str(raw.get("font_name",""))[:160])
+    if out["layout_role"] not in ("","title","cpu","gpu","ram","accent"):
+        raise ValueError("Invalid responsive layout role")
     c=out["color"]
     if not isinstance(c,str) or len(c)!=7 or c[0]!="#" or any(v not in "0123456789abcdefABCDEF" for v in c[1:]):
         raise ValueError("Invalid layer color")
-    if out["effect"] not in EFFECTS or out["metric"] not in METRICS or out["device"] not in DEVICES or out["fit"] not in ("contain","cover") or out["font"] not in FONTS:
+    if out["effect"] not in EFFECTS or out["metric"] not in METRICS or out["device"] not in DEVICES or out["fit"] not in FIT_MODES or out["font"] not in FONTS:
         raise ValueError("Invalid layer settings")
-    for key,default,lo,hi in (("x",10,0,100),("y",10,0,100),("w",35,2,100),("h",35,2,100),("opacity",100,0,100),("font_scale",100,50,150)):
+    for key,default,lo,hi in (("x",10,0,100),("y",10,0,100),("w",35,2,100),("h",35,2,100),("opacity",100,0,100),("font_scale",100,50,150),("focus_x",50,0,100),("focus_y",50,0,100)):
         v=float(raw.get(key,default))
         if not math.isfinite(v):raise ValueError("Invalid layer geometry")
         out[key]=max(lo,min(hi,v))
@@ -84,8 +87,8 @@ class LayerMedia:
                 if p not in self.sources:
                     if Path(p).suffix.lower() in (".mp4",".mkv",".mov",".webm",".avi"):
                         from .themes import Media
-                        self.sources[p]=Media(p)
-                    else:self.sources[p]=_ImageSource(p)
+                        self.sources[p]=Media(media_path(p))
+                    else:self.sources[p]=_ImageSource(media_path(p))
                 result[p]=self.sources[p].frame()
             except Exception as exc:
                 self.errors[p]=str(exc)
@@ -278,9 +281,7 @@ def _tile(layer,size,samples,level,metrics,media_frames,t,font_file="",accent_co
         frame=media_frames.get(layer["path"])
         if frame is None:label("Media unavailable",w/2,h/2,min(h*.14,w*.10),"#c4bcd4")
         else:
-            frame=frame.convert("RGBA")
-            frame=ImageOps.fit(frame,size) if layer["fit"]=="cover" else ImageOps.contain(frame,size)
-            im.alpha_composite(frame,((w-frame.width)//2,(h-frame.height)//2))
+            im=cached_fit_media(frame,size,layer["fit"],(layer.get("focus_x",50)/100,layer.get("focus_y",50)/100))
     opacity=layer["opacity"]/100
     if layer["audio"]:opacity*=.68+.32*max(0,min(1,level))
     if opacity<1:im.putalpha(im.getchannel("A").point(lambda x:round(x*opacity)))
@@ -292,7 +293,23 @@ def render_layers(img,layers,samples,level,metrics,media_frames=None,animation_t
     out=img.convert("RGBA");w,h=out.size
     for l in layers:
         if not l["visible"]:continue
+        l=responsive_layer(l,w,h)
         x=min(w-1,round(w*l["x"]/100));y=min(h-1,round(h*l["y"]/100))
         tw=max(1,min(w-x,round(w*l["w"]/100)));th=max(1,min(h-y,round(h*l["h"]/100)))
         out.alpha_composite(_tile(l,(tw,th),samples,level,metrics,media_frames or {},t,font_file,accent_color),(x,y))
     return out.convert("RGB")
+
+
+def responsive_layer(layer, width, height):
+    """Arrange only explicitly marked artwork overlays for narrow panels."""
+    role=layer.get("layout_role","")
+    if not role or width / height >= 1.5:
+        return layer
+    if role == "title":
+        box=(5,3,90,12)
+    elif role == "accent":
+        box=(4,97,92,2)
+    else:
+        index={"cpu":0,"gpu":1,"ram":2}[role]
+        box=(8,51+index*15,84,13)
+    return dict(layer, x=box[0],y=box[1],w=box[2],h=box[3])

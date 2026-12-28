@@ -9,7 +9,8 @@ from .themes import Theme, Media, render, MODES
 from .audio import MusicMonitor
 from .monitor import Metrics, AUTO_CPU
 from .device import Output
-from .layers import LayerMedia,preset
+from .layers import LayerMedia,preset,responsive_layer
+from .size_preview import SizePreview
 from .layer_editor import LayerEditor
 from .factory import create_factory, set_wallpaper, recolor
 from .gallery import Gallery
@@ -170,6 +171,7 @@ class Studio:
         self.label(top,"Live canvas",13,TEXT,True).pack(side="left")
         self.res_text=self.label(top,"320 × 240",10,MUTED);self.res_text.pack(side="right")
         ttk.Button(top,text="Theme gallery",style="Primary.TButton",command=lambda:Gallery(self)).pack(side="right",padx=10)
+        ttk.Button(top,text="Size preview",command=lambda:SizePreview(self)).pack(side="right")
         surround=tk.Frame(center,bg="#0c0b13");surround.pack(fill="both",expand=True,padx=16,pady=(0,12))
         self.preview=tk.Canvas(surround,bg="#0c0b13",highlightthickness=0)
         self.preview.pack(fill="both",expand=True,padx=8,pady=8)
@@ -528,6 +530,7 @@ class Studio:
                 metrics["history_capacity"]=self.history.capacity
                 self.sensor_label.configure(text=self.metrics.status(selection))
                 layer_frames=self.layer_media.frames(self.theme.layers) if self.theme.mode=="Custom" else None
+                self.preview_inputs=(samples,level,metrics,layer_frames,media_frame)
                 self.last_render=render(self.theme,samples,level,metrics,media_frame,size,layer_frames=layer_frames,animation_time=now)
                 if self.output and self.output.size:self.output.offer(self.last_render)
                 if not self.hidden_to_tray:
@@ -543,6 +546,7 @@ class Studio:
                     chosen=self.layer_editor.current() if self.theme.mode=="Custom" else None
                     if chosen and chosen["visible"] and (self.show_outline.get() or self.layer_editor.drag is not None):
                         px,py,pw,ph=self.preview_geometry
+                        chosen=responsive_layer(chosen,pw,ph)
                         self.preview.coords(self.selection_box,px+pw*chosen["x"]/100,py+ph*chosen["y"]/100,px+pw*(chosen["x"]+chosen["w"])/100,py+ph*(chosen["y"]+chosen["h"])/100)
                         self.preview.itemconfigure(self.selection_box,state="normal")
                     else:self.preview.itemconfigure(self.selection_box,state="hidden")

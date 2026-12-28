@@ -40,7 +40,7 @@ class LCD:
         size=state.get("resolution")
         if (not state.get("connected") or state.get("is_led") or
             not isinstance(size,(tuple,list)) or len(size)!=2 or
-            not all(type(x) is int for x in size) or not 64<=size[0]<=1920 or not 64<=size[1]<=1280):
+            not all(type(x) is int for x in size) or not 64<=size[0]<=4096 or not 64<=size[1]<=4096):
             raise RuntimeError("No verified display resolution")
         return tuple(size)
 

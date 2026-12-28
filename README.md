@@ -201,3 +201,21 @@ Screen Forge is not affiliated with Thermalright, AMD, ASUS or Lian Li.
 - [Fonts and borders](README-Fonts-And-Borders.txt)
 - [Cyberpunk themes](README-Cyberpunk-Themes.txt)
 - [Windows startup and tray](README-Startup.txt)
+
+## Bundled artwork and screen sizes
+
+The Theme Gallery includes five editable artwork themes: Neon R34, Silver Skyline,
+Aurora Lake, Neon Rain Coupe and Crimson Engine Core. Their original WebP files
+ship in `screen_forge/assets/wallpapers` and work offline.
+
+Choose a theme in the gallery, then use **Size preview** to try a preset or enter
+a custom width and height. The preview is scaled and leaves the connected LCD
+unchanged. On narrow panels the bundled themes stack the CPU, GPU and memory
+cards. Rotation remains controlled by the editor's Rotate setting.
+
+Select a Media layer in the layer editor to choose Auto, Cover, Contain or
+Stretch. Auto crops modest aspect differences and otherwise preserves the full
+artwork over a dark blurred fill. Cover uses the X/Y focal point percentages
+to keep the subject in view. Stretch deliberately changes the image proportions.
+Actual LCD output uses the resolution reported by a supported device and its
+installed helper. The preview can also be used for screens not connected yet.
