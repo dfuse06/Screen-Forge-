@@ -3,10 +3,24 @@ import tempfile
 import math
 from pathlib import Path
 from PIL import Image,ImageChops
-from screen_forge.factory import FACTORY,create_factory,set_wallpaper,recolor
+from screen_forge.factory import FACTORY,THEME_CATEGORIES,factory_themes,create_factory,set_wallpaper,recolor
 from screen_forge.themes import Theme,render
 
 class FactoryTests(unittest.TestCase):
+    def test_gallery_categories(self):
+        self.assertEqual(factory_themes(),FACTORY)
+        grouped=[]
+        for category in THEME_CATEGORIES:
+            themes=factory_themes(category)
+            self.assertTrue(themes,category)
+            self.assertTrue(all(theme.category==category for theme in themes))
+            grouped.extend(theme.name for theme in themes)
+        self.assertCountEqual(grouped,[theme.name for theme in FACTORY])
+        self.assertEqual(len(set(grouped)),len(grouped))
+        self.assertIn("Gaming Dashboard",[theme.name for theme in factory_themes("Gaming")])
+        self.assertIn("Neon R34 Animated",[theme.name for theme in factory_themes("Automotive")])
+        self.assertEqual(factory_themes("Not a category"),())
+
     def test_all_presets(self):
         sample={"cpu":16,"gpu":24,"ram":34,"cpu_temp":58,"gpu_temp":41}
         for spec in FACTORY:

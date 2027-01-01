@@ -76,16 +76,35 @@ def select_metrics(hardware):
             temp=first("Temperature",["core (tctl/tdie)","cpu package","cpu (tctl/tdie)","tctl/tdie","cpu tctl","cpu die (average)"])
             if temp is None:temp=contains("Temperature","tctl")
             if temp is not None:result["cpu_temp"]=temp
+            power=first("Power",["cpu package","package","cpu package power"])
+            if power is not None and 0<=power<=1000:result["cpu_power"]=power
         elif typ.startswith("gpu"):
             temp=first("Temperature",["gpu core","gpu edge","gpu temperature"])
             usage=first("Load",["gpu core","gpu 3d","gpu total"])
             # Prefer the user's discrete Radeon over the integrated Ryzen graphics.
             score=100 if "9070" in name else 50 if "radeon rx" in name or "geforce" in name else 0
-            gpus.append((score,name,temp,usage))
+            extra={}
+            for key,kind,names,limit in (
+                ("gpu_hotspot","Temperature",["gpu hot spot","gpu hotspot","gpu junction"],150),
+                ("gpu_power","Power",["gpu board power","gpu total board power","gpu package","gpu power"],1000),
+                ("vram","Load",["gpu memory","gpu memory usage","gpu memory load"],100),
+                ("gpu_clock","Clock",["gpu core","gpu clock"],10000),
+                ("gpu_fan","Fan",["gpu fan","gpu fan 1"],15000),
+            ):
+                value=first(kind,names)
+                if value is not None and 0<=value<=limit:extra[key]=value
+            if "vram" not in extra:
+                for kind in ("SmallData","Data"):
+                    used=first(kind,["gpu memory used","gpu dedicated memory used"])
+                    total=first(kind,["gpu memory total","gpu dedicated memory total"])
+                    if used is not None and total is not None and 0<=used<=total and total>0:
+                        extra["vram"]=used/total*100;break
+            gpus.append((score,name,temp,usage,extra))
     if gpus:
-        _,name,temp,usage=max(gpus,key=lambda item:item[0])
+        _,name,temp,usage,extra=max(gpus,key=lambda item:item[0])
         if temp is not None:result["gpu_temp"]=temp
         if usage is not None:result["gpu"]=usage
+        result.update(extra)
     return result
 
 

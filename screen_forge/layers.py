@@ -13,10 +13,23 @@ import os
 
 KINDS = ("Text", "Gauge", "Wave", "Spectrum", "RGB strip", "Color Forge card", "Media", "Clock", "Solid", "Metric", "Backdrop", "Inline metric", "Temperature history", "Audio ribbon", "Neon rain", "Arc reactor", "Reactor energy", "Reactor metric")
 EFFECTS = ("Static", "Gradient", "Chase", "Pulse", "Rainbow")
-METRICS = ("cpu", "gpu", "ram", "cpu_temp", "gpu_temp")
+METRICS = ("cpu", "gpu", "ram", "cpu_temp", "gpu_temp", "fps", "fps_low", "frame_ms", "host_ping", "gpu_hotspot", "gpu_power", "cpu_power", "vram", "gpu_clock", "gpu_fan")
+# Four columns: game performance, GPU thermals, GPU workload, CPU/system.
+GAMING_KEYS=("fps","gpu_temp","gpu","cpu_temp",
+             "frame_ms","gpu_hotspot","vram","cpu",
+             "host_ping","gpu_fan","gpu_power","ram")
+GAMING_LEGACY_KEYS=("fps","gpu_fan","frame_ms","host_ping","gpu_temp","gpu_hotspot","gpu","vram","cpu_temp","cpu","ram","gpu_power")
+GAMING_NARROW_KEYS=("fps","frame_ms","host_ping","gpu",
+                    "gpu_temp","gpu_hotspot","gpu_fan","gpu_power",
+                    "vram","ram","cpu_temp","cpu")
 DEVICES = ("Fans", "AIO", "GPU", "Other")
 FONTS = ("Default", "Sans", "Mono", "Serif")
 MAX_LAYERS = 24
+
+
+def gaming_card_box(index):
+    row,col=divmod(index,4)
+    return dict(x=2+col*24.5,y=15+row*27,w=23.5,h=25)
 
 
 def new_layer(kind, color="#b46cff", **kwargs):
@@ -36,7 +49,11 @@ def validate_layer(raw):
                metric=raw.get("metric","cpu_temp"), device=raw.get("device","Fans"),
                source=str(raw.get("source",""))[:80], path=str(raw.get("path","")),
                fit=raw.get("fit","contain"), focus_x=raw.get("focus_x",50.), focus_y=raw.get("focus_y",50.), layout_role=raw.get("layout_role",""), font=raw.get("font","Default"), font_file=font_path(raw.get("font_file","")), font_name=str(raw.get("font_name",""))[:160])
-    if out["layout_role"] not in ("","title","cpu","gpu","ram","accent","reactor_art","reactor_title","reactor_cpu","reactor_gpu","reactor_ram"):
+    # Upgrade the factory gaming card in existing saved themes without moving or restyling it.
+    if out["layout_role"] in ("gaming_fps_low","gaming_fps_avg"):
+        out["layout_role"]="gaming_gpu_fan"
+        if out["metric"] in ("fps_low","fps_avg"):out.update(metric="gpu_fan",label="GPU FAN")
+    if out["layout_role"] not in ("","title","cpu","gpu","ram","accent","reactor_art","reactor_title","reactor_cpu","reactor_gpu","reactor_ram","gaming_title","gaming_accent",*("gaming_"+key for key in GAMING_KEYS)):
         raise ValueError("Invalid responsive layout role")
     c=out["color"]
     if not isinstance(c,str) or len(c)!=7 or c[0]!="#" or any(v not in "0123456789abcdefABCDEF" for v in c[1:]):
@@ -53,7 +70,16 @@ def validate_layer(raw):
 
 def validate_layers(raw):
     if not isinstance(raw,list) or len(raw)>MAX_LAYERS:raise ValueError("Invalid layer list")
-    return [validate_layer(x) for x in raw]
+    layers=[validate_layer(x) for x in raw]
+    # Reposition only the full, untouched legacy factory grid. User-edited layouts
+    # must not be partly rearranged into overlapping cards.
+    cards=[l for l in layers if l["layout_role"] in ("gaming_"+key for key in GAMING_LEGACY_KEYS)]
+    by_key={l["layout_role"][7:]:l for l in cards}
+    if len(cards)==len(GAMING_LEGACY_KEYS) and len(by_key)==len(GAMING_LEGACY_KEYS) and all(
+        all(math.isclose(by_key[key][k],v,abs_tol=.001) for k,v in gaming_card_box(i).items())
+        for i,key in enumerate(GAMING_LEGACY_KEYS)):
+        for i,key in enumerate(GAMING_KEYS):by_key[key].update(gaming_card_box(i))
+    return layers
 
 
 def preset(name):
@@ -136,6 +162,18 @@ def _metric(metrics,key):
     except (KeyError,TypeError,ValueError):return None
 
 
+def metric_text(key,value,estimated=False):
+    if value is None:return "—"
+    if key in ("fps","fps_low"):return f"{value:.0f}"
+    if key=="host_ping" and value==0:return "<1 ms"
+    if key in ("frame_ms","host_ping"):return ("~" if key=="frame_ms" and estimated else "")+f"{value:.1f} ms"
+    if key.endswith("_power"):return f"{value:.0f} W"
+    if key=="gpu_clock":return f"{value:.0f} MHz"
+    if key=="gpu_fan":return f"{value:.0f} RPM"
+    if key.endswith("temp") or key=="gpu_hotspot":return f"{value:.0f}°C"
+    return f"{value:.0f}%"
+
+
 @lru_cache(maxsize=192)
 def _layer_font(family,size,bold):
     from .themes import _font
@@ -176,7 +214,7 @@ def _tile(layer,size,samples,level,metrics,media_frames,t,font_file="",accent_co
         key=layer["metric"];value=_metric(metrics,key)
         radius=max(1,round(min(w,h)*.18))
         d.rounded_rectangle((0,0,w-1,h-1),radius=radius,fill=(6,10,20,212))
-        label(layer["label"].upper()+"  "+("—" if value is None else f"{value:.0f}"+("°C" if key.endswith("temp") else "%")),
+        label(layer["label"].upper()+"  "+(metric_text(key,value,metrics.get("frame_ms_estimated",False))),
               w/2,h/2,h*.49,col,True,maxw=w*.93)
     elif kind=="Temperature history":
         # Plot the recorded samples on a fixed 0–120 °C axis; no fabricated line.
@@ -235,16 +273,17 @@ def _tile(layer,size,samples,level,metrics,media_frames,t,font_file="",accent_co
         d.rounded_rectangle((0,0,w-1,h-1),radius=radius,fill=(17,24,39,235),outline=(53,62,83,255),width=max(1,round(h*.012)))
         d.rounded_rectangle((w*.05,h*.08,w*.95,h*.115),radius=max(1,int(h*.02)),fill=col)
         label(layer["label"].upper(),w/2,h*.30,h*.17,"#b5c1d5",maxw=w*.88)
-        label("—" if value is None else f"{value:.0f}"+("°C" if key.endswith("temp") else "%"),w/2,h*.58,h*.36,"#f7f8ff",True,maxw=w*.88)
+        label(metric_text(key,value,metrics.get("frame_ms_estimated",False)),w/2,h*.58,h*.36,"#f7f8ff",True,maxw=w*.88)
         track=(w*.1,h*.83,w*.9,h*.90)
-        d.rounded_rectangle(track,radius=max(1,int(h*.025)),fill="#333d52")
-        if value is not None and value>0:
+        if key in ("cpu","gpu","ram","vram","cpu_temp","gpu_temp","gpu_hotspot"):
+            d.rounded_rectangle(track,radius=max(1,int(h*.025)),fill="#333d52")
+        if value is not None and value>0 and key in ("cpu","gpu","ram","vram","cpu_temp","gpu_temp","gpu_hotspot"):
             d.rounded_rectangle((track[0],track[1],track[0]+(track[2]-track[0])*min(1,max(0,value/100)),track[3]),radius=max(1,int(h*.025)),fill=col)
     elif kind=="Gauge":
-        key=layer["metric"];usage=_metric(metrics,key.replace("_temp",""));value=_metric(metrics,key);r=min(w*.37,h*.30);cx=w/2;cy=h*.49;stroke=max(1,round(r*.13));box=(cx-r,cy-r,cx+r,cy+r)
+        key=layer["metric"];usage=_metric(metrics,key.replace("_temp","")) if key in ("cpu","gpu","ram","vram","cpu_temp","gpu_temp") else None;value=_metric(metrics,key);r=min(w*.37,h*.30);cx=w/2;cy=h*.49;stroke=max(1,round(r*.13));box=(cx-r,cy-r,cx+r,cy+r)
         d.ellipse(box,outline="#343044",width=stroke)
         if usage is not None and usage>0:d.arc(box,-90,-90+360*min(100,usage)/100,fill=col,width=stroke)
-        label(layer["label"],cx,h*.09,h*.085);label("—" if value is None else f"{value:.0f}"+("°C" if key.endswith("temp") else "%"),cx,cy,r*.50,"#f5f1ff",True,maxw=r*1.65);label("Usage —" if usage is None else f"{usage:.0f}% usage",cx,h*.91,h*.08)
+        label(layer["label"],cx,h*.09,h*.085);label(metric_text(key,value,metrics.get("frame_ms_estimated",False)),cx,cy,r*.50,"#f5f1ff",True,maxw=r*1.65);label("Usage -" if usage is None else f"{usage:.0f}% usage",cx,h*.91,h*.08)
     elif kind in ("Wave","Spectrum"):
         wave=np.nan_to_num(np.asarray(samples,dtype=float).reshape(-1),nan=0,posinf=0,neginf=0)
         if wave.size<2:wave=np.zeros(2)
@@ -314,6 +353,13 @@ def responsive_layer(layer, width, height):
     role=layer.get("layout_role","")
     if not role or width / height >= 1.5:
         return layer
+    if role.startswith("gaming_"):
+        if role=="gaming_title":box=(4,1,92,8)
+        elif role=="gaming_accent":box=(4,98,92,1)
+        else:
+            index=GAMING_NARROW_KEYS.index(role[7:]);col=index%2;row=index//2
+            box=(3+col*48,10+row*14.5,46,13.5)
+        return dict(layer,x=box[0],y=box[1],w=box[2],h=box[3])
     if role.startswith("reactor_"):
         if role=="reactor_art":
             box=(0,0,100,53)

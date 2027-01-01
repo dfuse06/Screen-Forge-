@@ -21,7 +21,7 @@ Screen Forge in action:
 ### LCD Studio and custom themes
 
 - Live, editable LCD preview with support for the connected panel's native resolution.
-- Nine built-in themes and a visual theme gallery, plus personal saved themes.
+- Built-in themes in a categorized visual gallery, plus personal saved themes.
 - Layer-based editor with drag-to-position, stacking order, visibility, opacity, sizes and positions.
 - Custom images, animated GIFs and silent video backgrounds, including replaceable factory wallpapers.
 - Searchable installed font picker, local TTF/OTF files, and per-layer font overrides.
@@ -55,6 +55,10 @@ Screen Forge in action:
 - Single-instance protection and an editor fallback if the tray icon is unavailable.
 
 ## Factory themes
+
+The Theme Gallery organizes factory presets into Gaming, Hardware, Music & Audio,
+Automotive, Sci-Fi, Nature and Utilities. Choose **All themes** to browse everything,
+or use **My Themes** for your own saved layouts.
 
 | Theme | Description |
 | --- | --- |
@@ -242,3 +246,53 @@ refresh and startup after reboot still need validation.
 
 Wire-format reference: [thermalright-trcc-linux 9.12.10](https://github.com/Lexonight1/thermalright-trcc-linux),
 GPL-3.0-or-later. This backend does not import TRCC.
+
+## Gaming Dashboard
+
+Choose **Gaming Dashboard** in the Theme Gallery. The 1280x480 layout shows
+presented FPS, GPU fan RPM, frame time, network ICMP RTT, GPU edge/hotspot,
+GPU load, VRAM utilization, CPU package temperature, CPU usage, RAM and GPU power.
+The widescreen grid groups related metrics in columns: game performance,
+GPU cooling, GPU load/memory/power, and CPU/system. Untouched older factory
+layouts receive the new positions on load; manually positioned cards are preserved.
+Unavailable metrics remain blank rather than showing demo data. The gallery
+thumbnails use explicitly labeled sample data. Native sensor availability
+varies with device and permissions.
+
+The default FPS source is AMD's installed ADLX driver library. Screen Forge
+uses one low-priority worker to read its reference-counted FPS history once per
+second, without repeatedly launching PresentMon, injecting into games, changing
+driver settings, or requiring administrator privileges. AMD documents FPS
+support for exclusive fullscreen mode; the driver may not report FPS in other
+display modes. Frame time is estimated as `1000 / FPS` and prefixed with `~`.
+The API does not provide individual frame intervals, so the factory dashboard
+uses GPU fan RPM in place of 1% low. Existing factory gaming layouts migrate
+that card automatically. A genuine zero-RPM fan reading remains zero rather
+than being treated as missing.
+The gaming dashboard caps the auxiliary LCD refresh at 5 FPS to reduce render
+and USB work; it does not cap the game or desktop monitor's frame rate.
+
+The former PresentMon collector is disabled by default. The explicit
+`SCREEN_FORGE_EXPERIMENTAL_FPS=1` setting enables it for troubleshooting only;
+do not use it for normal gameplay until overhead has been measured.
+See [AMD ADLX FPS history](https://gpuopen.com/manuals/adlx/adlx-sdk-references/adlx-interfaces/performance-monitoring/iadlxperformancemonitoringservices/getfpshistory/).
+
+Network ping defaults to an ICMP round trip to `1.1.1.1` while the gaming theme
+is active. Set `SCREEN_FORGE_PING_HOST` to a different hostname/IP before launch
+to change the endpoint, or set it to `off` to disable probing. This is general network
+latency, not in-game server latency or packet loss. No universal game-specific
+latency API has been verified.
+
+The experimental collector calculates FPS from one process/swap chain's present
+intervals, with 1% low from the slowest 1% of at least 100 intervals. Neither
+backend counts LCD refreshes as game FPS. Real-game FPS and gameplay overhead
+require validation on the target PC.
+
+If FPS remains blank, exit Screen Forge from the tray and run the following in
+an administrator PowerShell while the game is running. Switch to the game when
+prompted; the diagnostic captures all presenting processes for eight seconds,
+then prints the selected game, ETW status, CSV header and frame counts.
+
+```powershell
+.\.venv\Scripts\python.exe -m screen_forge.gaming --diagnose
+```

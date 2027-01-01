@@ -8,6 +8,7 @@ from PIL import Image, ImageTk
 from .themes import Theme, Media, render, MODES
 from .audio import MusicMonitor
 from .monitor import Metrics, AUTO_CPU
+from .gaming import GamingMonitor, lcd_frame_rate
 from .device import Output
 from .layers import LayerMedia,preset,responsive_layer
 from .size_preview import SizePreview
@@ -57,6 +58,7 @@ class Studio:
         self.output=None
         self.audio=MusicMonitor()
         self.metrics=Metrics()
+        self.gaming=GamingMonitor()
         self.history=SensorHistory()
         self.history_source=None
         self.photo=None
@@ -228,7 +230,7 @@ class Studio:
         self.slider(controls,"Audio sensitivity","sensitivity",.25,5)
         self.slider(controls,"Text size","font_size",8,32)
         opts=tk.Frame(controls,bg=PANEL);opts.pack(fill="x",pady=(6,6))
-        for name,label in (("fps","FPS"),("rotation","Rotate")):
+        for name,label in (("fps","LCD FPS"),("rotation","Rotate")):
             f=tk.Frame(opts,bg=PANEL);f.pack(side="left",expand=True,fill="x",padx=(0,6))
             self.label(f,label,9,MUTED).pack(anchor="w")
             self.vars[name]=tk.StringVar()
@@ -452,7 +454,7 @@ class Studio:
                     self.root.after(5000,self.try_auto_connect)
         if self.closing:
             if self.output is None:
-                self.audio.close();self.metrics.close()
+                self.audio.close();self.metrics.close();self.gaming.close()
                 if self.media:self.media.close()
                 self.layer_media.close()
                 self.tray.stop()
@@ -469,7 +471,11 @@ class Studio:
             size=(self.output.size if self.output and self.output.size else (self.theme.width,self.theme.height))
             self.res_text.configure(text=f"{size[0]} × {size[1]}")
             now=time.monotonic()
-            if now-self.frame_time >= 1/max(1,self.theme.fps):
+            gaming_active=self.theme.mode=="Custom" and any(
+                layer.get("visible",True) and layer.get("metric") in ("fps","fps_low","frame_ms","host_ping")
+                for layer in self.theme.layers)
+            effective_fps=lcd_frame_rate(self.theme.fps,gaming_active)
+            if now-self.frame_time >= 1/max(1,effective_fps):
                 media_frame=self.media.frame() if self.media and self.theme.mode=="Media" else None
                 selection=self.theme.cpu_temp_source or AUTO_CPU
                 candidates=self.metrics.temperature_sources()
@@ -485,12 +491,14 @@ class Studio:
                     detail="Automatic CPU package/die selection"
                 self.cpu_source_status.configure(text=f"{detail} · {valid_count}/{len(candidates)} readable")
                 metrics=self.metrics.snapshot(selection)
+                self.gaming.set_enabled(gaming_active)
+                if gaming_active:metrics.update(self.gaming.snapshot())
                 if selection!=self.history_source:
                     self.history.reset();self.history_source=selection
                 self.history.sample(metrics,now)
                 metrics["history"]=self.history.snapshot()
                 metrics["history_capacity"]=self.history.capacity
-                self.sensor_label.configure(text=self.metrics.status(selection))
+                self.sensor_label.configure(text=self.metrics.status(selection)+( " | "+self.gaming.status()+f" | LCD capped at {effective_fps} FPS" if gaming_active else ""))
                 layer_frames=self.layer_media.frames(self.theme.layers) if self.theme.mode=="Custom" else None
                 self.preview_inputs=(samples,level,metrics,layer_frames,media_frame)
                 self.last_render=render(self.theme,samples,level,metrics,media_frame,size,layer_frames=layer_frames,animation_time=now)

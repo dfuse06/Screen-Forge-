@@ -3,7 +3,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 import os
 from .themes import Theme
-from .layers import new_layer, preset, MAX_LAYERS
+from .layers import new_layer, preset, MAX_LAYERS, GAMING_KEYS, gaming_card_box
 from .wallpaper import bundled_wallpaper
 
 @dataclass(frozen=True)
@@ -13,31 +13,38 @@ class FactoryPreset:
     primary: str
     secondary: str
     background: str
+    category: str
+
+THEME_CATEGORIES = ("Gaming", "Hardware", "Music & Audio", "Automotive", "Sci-Fi", "Nature", "Utilities")
 
 ASSET_DIR=Path(__file__).resolve().parent/"assets"
 ARTWORK = {
-    "Neon R34": ("neon-r34.webp", "#409cff", "#d76aff", 34, 50),
-    "Silver Skyline": ("silver-skyline.webp", "#34d8ff", "#d88cff", 31, 50),
-    "Aurora Lake": ("aurora-lake.webp", "#42e6ce", "#60baff", 35, 45),
-    "Neon Rain Coupe": ("neon-rain-coupe.webp", "#38dfff", "#e36cff", 43, 50),
-    "Crimson Engine Core": ("crimson-core.webp", "#ff463d", "#ffae47", 27, 50),
+    "Neon R34": ("neon-r34.webp", "#409cff", "#d76aff", 34, 50, "Automotive"),
+    "Silver Skyline": ("silver-skyline.webp", "#34d8ff", "#d88cff", 31, 50, "Automotive"),
+    "Aurora Lake": ("aurora-lake.webp", "#42e6ce", "#60baff", 35, 45, "Nature"),
+    "Neon Rain Coupe": ("neon-rain-coupe.webp", "#38dfff", "#e36cff", 43, 50, "Automotive"),
+    "Crimson Engine Core": ("crimson-core.webp", "#ff463d", "#ffae47", 27, 50, "Sci-Fi"),
 }
 
 FACTORY = (
-    FactoryPreset("Performance Rings", "CPU and GPU temperatures, live utilization rings and memory.", "#b46cff", "#4bc6ff", "#080a13"),
-    FactoryPreset("Neon Spectrum", "Playback-driven spectrum and waveform with a gradient accent.", "#b46cff", "#4bc6ff", "#070a17"),
-    FactoryPreset("Cyberpunk", "Live CPU/GPU temperature history with cyan and violet line graphs.", "#35d8ff", "#d88cff", "#08111b"),
-    FactoryPreset("Cyberpunk Supercar", "Original neon supercar wallpaper with live CPU, GPU and memory overlays.", "#34d8ff", "#d88cff", "#080a13"),
-    FactoryPreset("Color Forge Cards", "Animated fans, AIO and GPU lighting cards; local preview.", "#b46cff", "#4bc6ff", "#0b0b17"),
-    FactoryPreset("Custom Wallpaper", "Add your own image, GIF or video behind live hardware readings.", "#56d9ff", "#a78bfa", "#10192b"),
-    FactoryPreset("Minimal Clock", "Large clock, date and live hardware readouts.", "#f2f5ff", "#6dd5ff", "#090d14"),
-    FactoryPreset("Ice Dashboard", "Clean hardware cards with cool cyan accents and audio response.", "#67e8f9", "#a5b4fc", "#07141f"),
-    FactoryPreset("Crimson Pulse", "Music-reactive wave and temperature readouts in red and amber.", "#ff466f", "#ffb347", "#18080e"),
-    FactoryPreset("Neon R34 Animated", "Animated neon rain over the R34 with live hardware cards.", "#409cff", "#d76aff", "#080a13"),
-    FactoryPreset("Arc Reactor", "Cinematic molten core, flowing energy, sparks and integrated hardware telemetry.", "#ff552c", "#ffc36b", "#100703"),
+    FactoryPreset("Gaming Dashboard", "Live game frame rate, frame time, host latency and CPU/GPU telemetry.", "#b46cff", "#4bc6ff", "#080d19", "Gaming"),
+    FactoryPreset("Performance Rings", "CPU and GPU temperatures, live utilization rings and memory.", "#b46cff", "#4bc6ff", "#080a13", "Hardware"),
+    FactoryPreset("Neon Spectrum", "Playback-driven spectrum and waveform with a gradient accent.", "#b46cff", "#4bc6ff", "#070a17", "Music & Audio"),
+    FactoryPreset("Cyberpunk", "Live CPU/GPU temperature history with cyan and violet line graphs.", "#35d8ff", "#d88cff", "#08111b", "Hardware"),
+    FactoryPreset("Cyberpunk Supercar", "Original neon supercar wallpaper with live CPU, GPU and memory overlays.", "#34d8ff", "#d88cff", "#080a13", "Automotive"),
+    FactoryPreset("Color Forge Cards", "Animated fans, AIO and GPU lighting cards; local preview.", "#b46cff", "#4bc6ff", "#0b0b17", "Hardware"),
+    FactoryPreset("Custom Wallpaper", "Add your own image, GIF or video behind live hardware readings.", "#56d9ff", "#a78bfa", "#10192b", "Utilities"),
+    FactoryPreset("Minimal Clock", "Large clock, date and live hardware readouts.", "#f2f5ff", "#6dd5ff", "#090d14", "Utilities"),
+    FactoryPreset("Ice Dashboard", "Clean hardware cards with cool cyan accents and audio response.", "#67e8f9", "#a5b4fc", "#07141f", "Hardware"),
+    FactoryPreset("Crimson Pulse", "Music-reactive wave and temperature readouts in red and amber.", "#ff466f", "#ffb347", "#18080e", "Music & Audio"),
+    FactoryPreset("Neon R34 Animated", "Animated neon rain over the R34 with live hardware cards.", "#409cff", "#d76aff", "#080a13", "Automotive"),
+    FactoryPreset("Arc Reactor", "Cinematic molten core, flowing energy, sparks and integrated hardware telemetry.", "#ff552c", "#ffc36b", "#100703", "Sci-Fi"),
     *(FactoryPreset(name, "Bundled artwork with adaptive framing and live hardware cards.",
-                    data[1], data[2], "#080a13") for name,data in ARTWORK.items()),
+                    data[1], data[2], "#080a13", data[5]) for name,data in ARTWORK.items()),
 )
+
+def factory_themes(category="All themes"):
+    return tuple(p for p in FACTORY if category == "All themes" or p.category == category)
 
 def create_factory(name, current=None):
     spec=next((x for x in FACTORY if x.name==name),None)
@@ -54,7 +61,17 @@ def create_factory(name, current=None):
         return [metric("cpu_temp",source.cpu_label,3,y,30,h,p),metric("gpu_temp",source.gpu_label,35,y,30,h,q),metric("ram",source.ram_label,67,y,30,h,p)]
     def accent(y=96):
         return layer("RGB strip",q,x=4,y=y,w=92,h=2,effect="Gradient",audio=True,label="Audio accent")
-    if name=="Arc Reactor":
+    if name=="Gaming Dashboard":
+        labels=("FPS", "GPU TEMP", "GPU LOAD", "CPU TEMP",
+                "FRAME TIME", "GPU HOTSPOT", "VRAM", "CPU LOAD",
+                "NETWORK PING", "GPU FAN", "GPU POWER", "RAM")
+        t.layers=[layer("Text","#f0f5ff",label=title.upper()+" / GAMING",x=3,y=1,w=94,h=12,font="Mono",layout_role="gaming_title")]
+        for i,(key,label_text) in enumerate(zip(GAMING_KEYS,labels)):
+            row,col=divmod(i,4)
+            t.layers.append(layer("Metric",p if row!=1 else q,label=label_text,metric=key,
+                **gaming_card_box(i),font="Mono",layout_role="gaming_"+key))
+        strip=accent(97);strip["layout_role"]="gaming_accent";t.layers.append(strip)
+    elif name=="Arc Reactor":
         t.layers=[
             layer("Media",label="Wallpaper",x=0,y=0,w=100,h=100,fit="cover",
                   path=bundled_wallpaper("crimson-core.webp"),focus_x=27,focus_y=47,layout_role="reactor_art"),
@@ -79,7 +96,7 @@ def create_factory(name, current=None):
         for item,role in zip(t.layers[-4:],("cpu","gpu","ram","accent")):
             item["layout_role"]=role
     elif name in ARTWORK:
-        filename,_,_,fx,fy=ARTWORK[name]
+        filename,_,_,fx,fy,_=ARTWORK[name]
         t.layers=[
             layer("Media",label="Wallpaper",x=0,y=0,w=100,h=100,fit="auto",
                   path=bundled_wallpaper(filename),focus_x=fx,focus_y=fy),
