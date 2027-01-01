@@ -60,9 +60,10 @@ class LCD:
 
 class Output:
     """Serial, bounded queue: latest frame wins, never block the editor."""
-    def __init__(self,root,key):
+    def __init__(self,root,key,backend="legacy"):
         self.root=Path(root)
         self.key=key
+        self.backend=backend
         self.queue=Queue(maxsize=1)
         self.events=Queue()
         self.stop=Event()
@@ -83,6 +84,9 @@ class Output:
             except Full:pass
 
     def run(self):
+        if self.backend=="native":
+            self.run_native()
+            return
         helper=None
         log=None
         lcd=None
@@ -147,3 +151,42 @@ class Output:
                     except (OSError,subprocess.TimeoutExpired):pass
             if log:log.close()
             self.emit("stopped",failure or "LCD disconnected")
+
+    def run_native(self):
+        from .native_lcd import NativeLCD
+        lcd=None
+        failure=None
+        try:
+            # Do not take over a panel already controlled by our legacy helper.
+            try:request("/health",timeout=.5)
+            except Exception:pass
+            else:raise RuntimeError("Close the active LCD helper before using native USB.")
+            if self.stop.is_set():return
+            self.emit("connecting","Opening direct USB LCD...")
+            lcd=NativeLCD(self.key)
+            self.size=lcd.connect()
+            self.emit("connected",f"Native USB connected — {self.size[0]} x {self.size[1]}")
+            started=time.monotonic()
+            frames=0
+            while not self.stop.is_set():
+                try:frame=self.queue.get(timeout=.25)
+                except Empty:continue
+                if not self.stop.is_set():
+                    lcd.send(frame)
+                    frames+=1
+                    now=time.monotonic()
+                    if now-started>=2:
+                        self.emit("throughput",f"Native USB • {self.size[0]} x {self.size[1]} • {frames/(now-started):.1f} frames/s transferred")
+                        started=now
+                        frames=0
+        except Exception as exc:
+            failure=str(exc)
+            self.emit("error",failure)
+        finally:
+            self.size=None
+            if lcd is not None:
+                try:lcd.disconnect()
+                except Exception as exc:
+                    failure=f"Native USB release failed: {exc}"
+                    self.emit("error",failure)
+            self.emit("stopped",failure or "Native USB disconnected (last frame may remain on panel)")

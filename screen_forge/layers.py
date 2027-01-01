@@ -11,7 +11,7 @@ from .fonts import font_path,load_font
 from .wallpaper import FIT_MODES, media_path, cached_fit_media
 import os
 
-KINDS = ("Text", "Gauge", "Wave", "Spectrum", "RGB strip", "Color Forge card", "Media", "Clock", "Solid", "Metric", "Backdrop", "Inline metric", "Temperature history", "Audio ribbon")
+KINDS = ("Text", "Gauge", "Wave", "Spectrum", "RGB strip", "Color Forge card", "Media", "Clock", "Solid", "Metric", "Backdrop", "Inline metric", "Temperature history", "Audio ribbon", "Neon rain", "Arc reactor", "Reactor energy", "Reactor metric")
 EFFECTS = ("Static", "Gradient", "Chase", "Pulse", "Rainbow")
 METRICS = ("cpu", "gpu", "ram", "cpu_temp", "gpu_temp")
 DEVICES = ("Fans", "AIO", "GPU", "Other")
@@ -36,7 +36,7 @@ def validate_layer(raw):
                metric=raw.get("metric","cpu_temp"), device=raw.get("device","Fans"),
                source=str(raw.get("source",""))[:80], path=str(raw.get("path","")),
                fit=raw.get("fit","contain"), focus_x=raw.get("focus_x",50.), focus_y=raw.get("focus_y",50.), layout_role=raw.get("layout_role",""), font=raw.get("font","Default"), font_file=font_path(raw.get("font_file","")), font_name=str(raw.get("font_name",""))[:160])
-    if out["layout_role"] not in ("","title","cpu","gpu","ram","accent"):
+    if out["layout_role"] not in ("","title","cpu","gpu","ram","accent","reactor_art","reactor_title","reactor_cpu","reactor_gpu","reactor_ram"):
         raise ValueError("Invalid responsive layout role")
     c=out["color"]
     if not isinstance(c,str) or len(c)!=7 or c[0]!="#" or any(v not in "0123456789abcdefABCDEF" for v in c[1:]):
@@ -277,6 +277,15 @@ def _tile(layer,size,samples,level,metrics,media_frames,t,font_file="",accent_co
         for j in range(28):
             x=w*.10+j*w*.8/28;right=x+w*.8/28*.75;d.rectangle((x,h*.76,right,h*.80),fill=_effect(layer,t,j/28,level))
         label(layer["effect"].upper()+(" / AUDIO" if layer["audio"] else ""),w/2,h*.91,h*.065,"#e8e0f4",True)
+    elif kind=="Reactor metric":
+        from .reactor import telemetry
+        im=telemetry(size,layer,metrics)
+    elif kind=="Reactor energy":
+        from .reactor import energy
+        im=energy(size,t,layer["color"],accent_color,metrics)
+    elif kind in ("Neon rain", "Arc reactor"):
+        from .animations import draw_animation
+        im=draw_animation(kind,size,t,layer["color"],accent_color,metrics)
     elif kind=="Media":
         frame=media_frames.get(layer["path"])
         if frame is None:label("Media unavailable",w/2,h/2,min(h*.14,w*.10),"#c4bcd4")
@@ -305,6 +314,17 @@ def responsive_layer(layer, width, height):
     role=layer.get("layout_role","")
     if not role or width / height >= 1.5:
         return layer
+    if role.startswith("reactor_"):
+        if role=="reactor_art":
+            box=(0,0,100,53)
+        elif role=="reactor_title":
+            box=(6,53,88,8)
+        else:
+            index={"reactor_cpu":0,"reactor_gpu":1,"reactor_ram":2}[role]
+            box=(6,62+index*12,88,11)
+        if role=="reactor_art" and layer["kind"]=="Media":
+            return dict(layer,x=box[0],y=box[1],w=box[2],h=box[3],fit="cover")
+        return dict(layer,x=box[0],y=box[1],w=box[2],h=box[3])
     if role == "title":
         box=(5,3,90,12)
     elif role == "accent":

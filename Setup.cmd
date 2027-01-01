@@ -14,7 +14,7 @@ if not exist ".venv\Scripts\python.exe" (
 if errorlevel 1 goto fail
 echo.
 echo Setup complete. Run Start.cmd to open Screen Forge.
-echo For physical LCD output run Setup-LCD.cmd separately.
+echo A supported native LCD connects automatically. Setup-LCD.cmd is optional legacy recovery only.
 pause
 exit /b 0
 :fail

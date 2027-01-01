@@ -33,6 +33,8 @@ FACTORY = (
     FactoryPreset("Minimal Clock", "Large clock, date and live hardware readouts.", "#f2f5ff", "#6dd5ff", "#090d14"),
     FactoryPreset("Ice Dashboard", "Clean hardware cards with cool cyan accents and audio response.", "#67e8f9", "#a5b4fc", "#07141f"),
     FactoryPreset("Crimson Pulse", "Music-reactive wave and temperature readouts in red and amber.", "#ff466f", "#ffb347", "#18080e"),
+    FactoryPreset("Neon R34 Animated", "Animated neon rain over the R34 with live hardware cards.", "#409cff", "#d76aff", "#080a13"),
+    FactoryPreset("Arc Reactor", "Cinematic molten core, flowing energy, sparks and integrated hardware telemetry.", "#ff552c", "#ffc36b", "#100703"),
     *(FactoryPreset(name, "Bundled artwork with adaptive framing and live hardware cards.",
                     data[1], data[2], "#080a13") for name,data in ARTWORK.items()),
 )
@@ -52,7 +54,31 @@ def create_factory(name, current=None):
         return [metric("cpu_temp",source.cpu_label,3,y,30,h,p),metric("gpu_temp",source.gpu_label,35,y,30,h,q),metric("ram",source.ram_label,67,y,30,h,p)]
     def accent(y=96):
         return layer("RGB strip",q,x=4,y=y,w=92,h=2,effect="Gradient",audio=True,label="Audio accent")
-    if name in ARTWORK:
+    if name=="Arc Reactor":
+        t.layers=[
+            layer("Media",label="Wallpaper",x=0,y=0,w=100,h=100,fit="cover",
+                  path=bundled_wallpaper("crimson-core.webp"),focus_x=27,focus_y=47,layout_role="reactor_art"),
+            layer("Reactor energy",p,label="Animated plasma",x=0,y=0,w=100,h=100,
+                  layout_role="reactor_art",audio=True),
+            layer("Text","#ffe5cc",label=title.upper(),x=55,y=3,w=40,h=12,
+                  font="Mono",layout_role="reactor_title"),
+            layer("Reactor metric",p,label=source.cpu_label,x=55,y=18,w=40,h=23,
+                  metric="cpu_temp",font="Mono",layout_role="reactor_cpu"),
+            layer("Reactor metric",q,label=source.gpu_label,x=55,y=42,w=40,h=23,
+                  metric="gpu_temp",font="Mono",layout_role="reactor_gpu"),
+            layer("Reactor metric",p,label=source.ram_label,x=55,y=66,w=40,h=23,
+                  metric="ram",font="Mono",layout_role="reactor_ram"),
+        ]
+    elif name=="Neon R34 Animated":
+        t.layers=[layer("Media",label="Wallpaper",x=0,y=0,w=100,h=100,fit="auto",
+                        path=bundled_wallpaper("neon-r34.webp"),focus_x=34,focus_y=50),
+                  layer("Neon rain",p,label="Neon rain",x=1,y=1,w=98,h=98,opacity=70)]
+        t.layers.extend([
+            layer("Text","#f5f1ff",label=title,x=68,y=5,w=28,h=14,layout_role="title"),
+            *stats(76,20),accent(97)])
+        for item,role in zip(t.layers[-4:],("cpu","gpu","ram","accent")):
+            item["layout_role"]=role
+    elif name in ARTWORK:
         filename,_,_,fx,fy=ARTWORK[name]
         t.layers=[
             layer("Media",label="Wallpaper",x=0,y=0,w=100,h=100,fit="auto",

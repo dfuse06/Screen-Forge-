@@ -48,7 +48,7 @@ Screen Forge in action:
 ### Windows startup and tray
 
 - Opt-in startup at Windows sign-in, running in the notification area.
-- Automatically reconnects to the selected LCD when enabled, with bounded retries.
+- Automatically connects to a supported native LCD, with bounded retries.
 - Restores the last theme, media paths, fonts, colors, rotation, audio preference and CPU sensor selection.
 - Minimize or close the editor to the tray without stopping the LCD.
 - Click the tray icon to reopen the editor; right-click and select **Exit Screen Forge** to stop it.
@@ -109,24 +109,15 @@ Under **Theme settings → CPU temperature source**, use **Auto (Tctl/Tdie prefe
 
 ### Physical LCD
 
-The development target is a Thermalright / Winbond USBDISPLAY **0416:5302** (HID Type 2), tested with a 1280×480 panel. The helper negotiates the real panel resolution rather than assuming a fixed size.
+A single supported Thermalright / Winbond USBDISPLAY `0416:5302` (Type 2, 1280x480) connects automatically via native USB. Install dependencies with Setup.cmd, or Setup-Native-LCD.cmd for an existing installation. Close other LCD controllers first. Adjust rotation and frame rate normally. No driver changes or firmware flashing are performed.
 
-1. Run **Setup-LCD.cmd** once to install the separate upstream LCD helper.
-2. Quit the official Thermalright TRCC application, including its tray icon, if installed. Do not run two LCD controllers against the same display.
-3. Launch Screen Forge and select the correct device key under **Physical display**.
-4. Start at 5 FPS, select **Connect LCD**, and confirm the connection.
-5. Choose the appropriate orientation (0°, 90°, 180° or 270°) and adjust the frame rate as needed.
-
-The helper listens locally at `127.0.0.1:8474`. **Stop** releases the LCD and asks the helper to restore its last saved state. That state may differ from the official TRCC theme.
-
-No replacement USB driver or firmware flashing is performed by the renderer. The official TRCC Windows application is not required; the separately installed helper in `.trcc-venv` is required for physical LCD output.
+To use the optional legacy helper for recovery, fully exit Screen Forge and run `Start.cmd --legacy-lcd` (Setup-LCD.cmd is required for this mode). To edit without USB, run `Start.cmd --preview-only`. Neither override affects normal startup.
 
 ### Start with Windows and connect automatically
 
-1. Open Screen Forge, connect the LCD and choose your preferred theme.
-2. Enable **Connect LCD on startup** under **Physical display** and approve the one-time confirmation.
-3. Save your theme and fully exit Screen Forge (tray menu → **Exit Screen Forge** if the tray is active).
-4. Run the following from **Administrator PowerShell** using your normal Windows account:
+1. Open Screen Forge and choose your theme. Native USB connects automatically.
+2. Save your theme and exit Screen Forge from the tray.
+3. Run the following from Administrator PowerShell using your normal Windows account:
 
 ```powershell
 .\Enable-Startup.cmd
@@ -185,7 +176,7 @@ Tests cover rendering, media, gauge and sensor mapping, CPU source selection, la
 
 ## Upstream dependencies and credits
 
-Screen Forge provides its own renderer, theme editor and interface. Physical LCD transport is handled by [TRCC Linux](https://github.com/Lexonight1/thermalright-trcc-linux), a separately installed upstream project licensed GPL-3.0-or-later. Screen Forge requires helper version 9.12 or later for the frame-upload API.
+Screen Forge provides its own renderer, theme editor and interface. Optional legacy recovery transport is handled by [TRCC Linux](https://github.com/Lexonight1/thermalright-trcc-linux), a separately installed upstream project licensed GPL-3.0-or-later. Legacy recovery requires helper version 9.12 or later for its frame-upload API.
 
 [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) supplies optional native hardware monitoring. Other dependencies include Pillow, NumPy, psutil, imageio/FFmpeg, PyAudioWPatch and pystray.
 
@@ -219,3 +210,35 @@ artwork over a dark blurred fill. Cover uses the X/Y focal point percentages
 to keep the subject in view. Stretch deliberately changes the image proportions.
 Actual LCD output uses the resolution reported by a supported device and its
 installed helper. The preview can also be used for screens not connected yet.
+
+## Native USB LCD backend
+
+Screen Forge can now attempt a direct USB connection without starting TRCC or its
+HTTP helper. The first supported target is a single `0416:5302` Type-2 panel
+which identifies itself as PM 128, SUB 1 or 2 (1280x480 JPEG).
+
+1. Fully exit Screen Forge and any other LCD controllers.
+2. Run `Setup-Native-LCD.cmd` to install the two USB transport dependencies into
+   Screen Forge's own virtual environment (PyUSB and bundled libusb).
+3. Launch `Start.cmd`. Native USB connects automatically. Allow up to several seconds for identity detection.
+4. Confirm the physical image, rotation, and frame delivery rate. The status
+   displays USB transfer throughput, not a hardware display-refresh measurement.
+5. Exit Screen Forge via the tray to release USB. Use `Start.cmd --legacy-lcd` only for recovery.
+
+Native USB is the default for all normal launches, including older saved sessions.
+There are no manual connection controls in the main editor. No silent fallback is attempted.
+Use `Start.cmd --preview-only` for editing without USB.
+It refuses ambiguous devices, unknown identities, and unsolicited streaming-only
+firmware replies. No USB configuration changes, driver replacement, firmware
+flashing or USB resets are performed. The existing panel is revision 4.07, which
+has firmware variants; even the normal identity handshake can reboot some of
+those variants. On failure use the legacy backend rather than repeatedly trying.
+The native mode releases USB on stop; the panel may retain the last frame.
+Physical backlight/power commands, device-specific restoration, multi-panel
+routing, and sleep/wake are not implemented. The existing brightness and
+rotation settings still operate on rendered pixels. The development PC confirmed
+the native handshake and live USB frame transfers at 1280x480. Physical screen
+refresh and startup after reboot still need validation.
+
+Wire-format reference: [thermalright-trcc-linux 9.12.10](https://github.com/Lexonight1/thermalright-trcc-linux),
+GPL-3.0-or-later. This backend does not import TRCC.

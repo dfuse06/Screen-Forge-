@@ -17,7 +17,7 @@ from .gallery import Gallery
 from .font_picker import FontPicker
 from .fonts import name_display
 from .window_style import style_native
-from .session import Session, device_key
+from .session import Session, DEFAULT_KEY
 from .history import SensorHistory
 from .tray import Tray
 
@@ -25,7 +25,7 @@ ROOT=Path(__file__).resolve().parents[1]
 BG="#101019"; PANEL="#191925"; BORDER="#2f2d40"; TEXT="#f3effa"; MUTED="#aca6be"; ACC="#b46cff"
 
 class Studio:
-    def __init__(self,root,start_in_tray=False):
+    def __init__(self,root,start_in_tray=False,display_mode="native"):
         self.root=root
         self.tray=Tray()
         self.start_in_tray=bool(start_in_tray and sys.platform=="win32")
@@ -38,6 +38,7 @@ class Studio:
         style_native(root)
         self.session=Session()
         self.theme=self.session.load()
+        self.display_mode=display_mode
         self.media=None
         self.auto_attempts=0
         self.next_session_save=0
@@ -80,7 +81,7 @@ class Studio:
                 self.audio_btn.configure(text="Disable playback audio")
             except Exception as exc:
                 self.status.configure(text="Audio restore: "+str(exc))
-        if self.session.auto_connect:
+        if self.display_mode!="preview":
             self.auto_attempts=3
             root.after(1500,self.try_auto_connect)
         root.after(30,self.tick)
@@ -242,17 +243,6 @@ class Studio:
         self.media_label=self.label(controls,"No media selected",9,MUTED,wraplength=255,justify="left");self.media_label.pack(anchor="w")
         self.vars["fit"]=tk.StringVar()
         ttk.Combobox(controls,textvariable=self.vars["fit"],values=("cover","contain"),state="readonly").pack(fill="x",pady=(2,8))
-        ttk.Separator(controls).pack(fill="x",pady=6)
-        self.label(controls,"Physical display",12,TEXT,True).pack(anchor="w",pady=(2,6))
-        self.key=tk.StringVar(value=self.session.key)
-        self.field(controls,"Device key",ttk.Entry(controls,textvariable=self.key))
-        self.auto_connect=tk.BooleanVar(value=self.session.auto_connect)
-        ttk.Checkbutton(controls,text="Connect LCD on startup",variable=self.auto_connect,
-                        command=self.toggle_auto_connect).pack(anchor="w",pady=4)
-        actions=tk.Frame(controls,bg=PANEL);actions.pack(fill="x",pady=5)
-        self.connect_btn=ttk.Button(actions,text="Connect LCD",style="Primary.TButton",command=self.connect)
-        self.connect_btn.pack(side="left",expand=True,fill="x",padx=(0,5))
-        self.stop_btn=ttk.Button(actions,text="Stop",command=self.stop_output,state="disabled");self.stop_btn.pack(side="left")
         self.status=self.label(self.root,"Ready — local preview only",10,MUTED,bg=BG,anchor="w",wraplength=1060)
         self.status.pack(fill="x",padx=24,pady=12)
 
@@ -421,53 +411,27 @@ class Studio:
     def save_session(self):
         try:
             self.sync_to_theme()
-            self.session.save(self.theme,self.key.get(),self.auto_connect.get(),
-                              bool(self.audio.thread and self.audio.thread.is_alive()))
+            self.session.save(self.theme,self.session.key,True,
+                              bool(self.audio.thread and self.audio.thread.is_alive()),"native")
         except Exception as exc:
             self.status.configure(text="Session save: "+str(exc))
 
-    def toggle_auto_connect(self):
-        if self.auto_connect.get():
-            if not messagebox.askyesno("Automatic LCD connection",
-                    "Screen Forge will connect to this LCD when it opens. "
-                    "Disable official Thermalright TRCC startup and close TRCC before using this option. "
-                    "Screen Forge will not close other apps. Enable automatic connection?",parent=self.root):
-                self.auto_connect.set(False)
-            elif self.output is None:
-                self.auto_attempts=3
-                self.try_auto_connect()
-        else:
-            self.auto_attempts=0
-        self.save_session()
-
     def try_auto_connect(self):
-        if self.closing or self.output or not self.auto_connect.get() or not self.auto_attempts:return
-        if device_key(self.key.get())!=self.key.get():
-            self.auto_attempts=0
-            self.status.configure(text="Invalid LCD device key; automatic connection skipped.")
-            return
+        if self.closing or self.output or self.display_mode=="preview" or not self.auto_attempts:return
         self.auto_attempts-=1
         self.start_output()
 
-    def connect(self):
-        if self.output:return
-        if not messagebox.askyesno("Connect LCD","Close the official Thermalright TRCC application (including tray) before continuing. Screen Forge will temporarily take over the LCD. No firmware flashing or driver changes. Continue?",parent=self.root):return
-        self.auto_attempts=0
-        self.start_output()
-
     def start_output(self):
-        if self.output or self.closing:return
-        self.save_session()
-        self.output=Output(ROOT,self.key.get())
-        self.connect_btn.configure(state="disabled")
-        self.stop_btn.configure(state="normal")
+        if self.output or self.closing or self.display_mode=="preview":return
+        backend=self.display_mode
+        key=DEFAULT_KEY if backend=="native" else self.session.key
+        self.output=Output(ROOT,key,backend=backend)
         self.conn_label.configure(text="●  CONNECTING",fg="#f4c66d")
 
     def stop_output(self):
         self.auto_attempts=0
         if self.output:
             self.output.stop.set()
-            self.stop_btn.configure(state="disabled")
             self.status.configure(text="Stopping LCD output...")
 
     def tick(self):
@@ -481,11 +445,9 @@ class Studio:
                 if state=="error":self.conn_label.configure(text="●  LCD ERROR",fg="#ff817b")
                 if state=="stopped":
                     self.conn_label.configure(text="●  PREVIEW",fg=ACC)
-                    self.connect_btn.configure(state="normal")
-                    self.stop_btn.configure(state="disabled")
             if not self.output.thread.is_alive():
                 self.output=None
-                if self.auto_attempts and not self.closing and self.auto_connect.get():
+                if self.auto_attempts and not self.closing and self.display_mode!="preview":
                     self.status.configure(text=f"LCD unavailable; retrying in 5s ({self.auto_attempts} attempts left)")
                     self.root.after(5000,self.try_auto_connect)
         if self.closing:
@@ -577,7 +539,9 @@ def main():
             kernel.CloseHandle(handle)
             return
     try:
-        root=tk.Tk();Studio(root,start_in_tray="--tray" in sys.argv[1:]);root.mainloop()
+        args=sys.argv[1:]
+        mode="preview" if "--preview-only" in args else "legacy" if "--legacy-lcd" in args else "native"
+        root=tk.Tk();Studio(root,start_in_tray="--tray" in args,display_mode=mode);root.mainloop()
     finally:
         if handle:kernel.CloseHandle(handle)
 
